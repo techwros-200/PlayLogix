@@ -67,7 +67,7 @@ Request:
 | `aptitude` | boolean | Yes | Adds the five-question aptitude section when `true` |
 | `callback_url` | string | No | Public HTTPS URL; requires webhook configuration |
 
-PlayLogix randomly selects the requested number of published problems at that difficulty. If there are not enough, the request fails with `422`.
+PlayLogix rotates through published coding problems by selecting the least-assigned questions at the requested difficulty; ties are randomized. If there are not enough published questions, the request fails with `422`. Aptitude-enabled assessments similarly receive five least-used questions from the aptitude bank, with ties randomized.
 
 To request easy coding questions, use `"difficulty_level": "easy"`:
 
@@ -121,13 +121,13 @@ SwiftHyre sends the returned `assessment_link` to the candidate. The candidate r
 
 The assessment runs in its own full-screen page with no dashboard or workspace navigation. It presents one assigned easy, medium, or hard coding question at a time, with a server-enforced **30-minute limit per question**. If aptitude is included, the five questions share **one 5-minute total limit** and use a single-question view with navigation and answered-state indicators. Expired questions are skipped; expired aptitude is scored zero. The attempt completes automatically after the last section.
 
-Copy and paste are allowed in the code editor. During coding, **Run** evaluates and displays up to the first three sample test cases; **Submit** evaluates the full test suite and records the score without showing test results to the candidate. The finished screen does not show scores or results; recruiters can retrieve them through the results endpoint. Refreshing, switching tabs, or leaving full-screen is recorded and warns the candidate. The fifth detected violation cancels the attempt and the candidate is told to contact the assessment administrator. Browsers cannot reliably prevent operating-system app switching, external devices, or modified clients; these controls detect common interruptions but do not provide high-stakes remote proctoring.
+Copy and paste are allowed in the code editor. During coding, **Run** evaluates and displays up to the first three sample test cases; **Submit** evaluates the full test suite, records the score, and shows a submission confirmation without revealing the score. The finished screen does not show scores or results; recruiters can retrieve them through the results endpoint. Aptitude questions are selected from a rotating bank, so question sets vary between assessments. Refreshing, switching tabs, or leaving full-screen is recorded and warns the candidate. The fifth detected violation cancels the attempt and the candidate is told to contact the assessment administrator. Browsers cannot reliably prevent operating-system app switching, external devices, or modified clients; these controls detect common interruptions but do not provide high-stakes remote proctoring.
 
 The candidate-side endpoints require the candidate's PlayLogix Bearer token:
 
 | Method and path | Purpose |
 |---|---|
-| `GET /assessment-links/{assessment_id}/session` | Claim/restore the signed-in candidate session and retrieve only the current question |
+| `GET /assessment-links/{assessment_id}/session` | Claim/restore the signed-in candidate session and retrieve only the current coding or selected aptitude questions |
 | `POST /assessment-links/{assessment_id}/start` | Accept guidelines and start the server-side timer |
 | `POST /assessment-links/{assessment_id}/integrity-violations` | Record a refresh, tab change, or full-screen exit |
 | `POST /assessment-links/{assessment_id}/advance` | Move to the next coding question or section |
@@ -140,7 +140,7 @@ The aptitude request contains five integer answer indexes, each from `0` to `3`,
 {"answers":[2,2,0,1,2]}
 ```
 
-Coding evaluation uses the existing PlayLogix judge. Run results are not scored and return up to three sample-case inputs, expected outputs, observed outputs, and pass/fail states; Submit records the best score for that problem and does not return results. Candidate session responses do not include the final score. A candidate cannot evaluate another assigned question early, use normal problem browsing while the attempt is pending/active, or use the standard workspace to submit code.
+Coding evaluation uses the existing PlayLogix judge. Run results are not scored and return up to three sample-case inputs, expected outputs, observed outputs, and pass/fail states. Submit records the best score for that problem and returns only a receipt confirmation, not test results or a score. Candidate session responses do not include the final score. A candidate cannot evaluate another assigned question early, use normal problem browsing while the attempt is pending/active, or use the standard workspace to submit code.
 
 Unattempted or skipped questions score zero. `dsa_score` is the average of the best recorded per-question scores. If aptitude is enabled, overall `score` is the rounded average of `dsa_score` and `aptitude_score`; otherwise it equals `dsa_score`. Scores are integers from 0 to 100.
 

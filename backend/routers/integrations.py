@@ -2,6 +2,7 @@ import hashlib
 import json
 import re
 import secrets
+from collections import Counter
 from datetime import datetime, timezone
 from typing import List, Literal, Optional
 from uuid import uuid4
@@ -19,6 +20,14 @@ from core.assessment_sessions import (
     advance_assessment,
     problem_ids,
     section_deadline,
+)
+from core.aptitude_questions import (
+    APTITUDE_QUESTION_COUNT,
+    LEGACY_APTITUDE_QUESTION_IDS,
+    aptitude_answer_key,
+    aptitude_question_ids,
+    is_valid_aptitude_question_ids,
+    public_aptitude_questions,
 )
 from core.assessments import record_aptitude_score
 from core.security import get_current_user
@@ -62,9 +71,6 @@ class UpdateIntegrationToken(BaseModel):
     expires_at: Optional[datetime] = None
 
 
-APTITUDE_ANSWER_KEY = [2, 2, 0, 1, 2]
-
-
 def _candidate_assessment(db: Session, assessment_id: str, candidate: User, *, lock: bool = False) -> CodingAssessment:
     query = db.query(CodingAssessment).filter(CodingAssessment.id == assessment_id)
     if lock:
@@ -94,6 +100,7 @@ def _assessment_session(db: Session, assessment: CodingAssessment, candidate: Us
     deadline = section_deadline(assessment)
     remaining = max(0, int((deadline - utcnow()).total_seconds() + 0.999)) if deadline else None
     question = None
+    aptitude_questions = []
     if assessment.status == "in_progress" and assessment.current_section == "coding":
         ids = problem_ids(assessment)
         if assessment.current_problem_index < len(ids):
@@ -110,6 +117,13 @@ def _assessment_session(db: Session, assessment: CodingAssessment, candidate: Us
                     "constraints": _json_value(problem.constraints, []),
                     "starter_code": _json_value(problem.starter_code, {}),
                 }
+    if assessment.aptitude and assessment.current_section == "aptitude":
+        selected_aptitude_ids = _json_value(assessment.aptitude_question_ids, [])
+        if not is_valid_aptitude_question_ids(selected_aptitude_ids):
+            selected_aptitude_ids = LEGACY_APTITUDE_QUESTION_IDS.copy()
+            assessment.aptitude_question_ids = json.dumps(selected_aptitude_ids)
+            db.commit()
+        aptitude_questions = public_aptitude_questions(selected_aptitude_ids)
     return {
         "assessment_id": assessment.id,
         "candidate_name": assessment.candidate_name,
@@ -122,6 +136,7 @@ def _assessment_session(db: Session, assessment: CodingAssessment, candidate: Us
         "deadline_at": deadline.isoformat() + "Z" if deadline else None,
         "remaining_seconds": remaining,
         "aptitude": assessment.aptitude,
+        "aptitude_questions": aptitude_questions,
         "aptitude_completed": assessment.aptitude_score is not None,
         "integrity_violation_count": assessment.integrity_violation_count,
         "max_integrity_violations": MAX_INTEGRITY_VIOLATIONS,
@@ -198,6 +213,20 @@ def _parse_expiry(value: datetime) -> datetime:
     if expiry <= utcnow():
         raise HTTPException(status_code=422, detail="expires_at must be in the future.")
     return expiry
+
+
+def _select_rotating_aptitude_ids(db: Session) -> list[str]:
+    usage = Counter()
+    for (raw_ids,) in db.query(CodingAssessment.aptitude_question_ids).filter(CodingAssessment.aptitude.is_(True)).all():
+        prior_ids = _json_value(raw_ids, [])
+        if not is_valid_aptitude_question_ids(prior_ids):
+            prior_ids = LEGACY_APTITUDE_QUESTION_IDS
+        for question_id in prior_ids:
+            usage[question_id] += 1
+    candidates = aptitude_question_ids()
+    secrets.SystemRandom().shuffle(candidates)
+    candidates.sort(key=lambda question_id: usage[question_id])
+    return candidates[:APTITUDE_QUESTION_COUNT]
 
 
 @admin_router.get("")
@@ -289,7 +318,17 @@ def create_assessment(request: CreateAssessment, db: Session = Depends(get_db)):
     if len(problems) < request.dsa_count:
         raise HTTPException(status_code=422, detail=f"Not enough published {difficulty} problems to create this assessment.")
 
-    selected = secrets.SystemRandom().sample(problems, request.dsa_count)
+    problem_usage = Counter()
+    for (raw_ids,) in db.query(CodingAssessment.problem_ids).filter(CodingAssessment.difficulty.ilike(difficulty)).all():
+        for problem_id in _json_value(raw_ids, []):
+            try:
+                problem_usage[int(problem_id)] += 1
+            except (TypeError, ValueError):
+                continue
+    secrets.SystemRandom().shuffle(problems)
+    problems.sort(key=lambda problem: problem_usage[problem.id])
+    selected = problems[:request.dsa_count]
+    selected_aptitude_ids = _select_rotating_aptitude_ids(db) if request.aptitude else []
     assessment_id = f"plx-{secrets.token_urlsafe(18)}"
     assessment = CodingAssessment(
         id=assessment_id,
@@ -301,6 +340,7 @@ def create_assessment(request: CreateAssessment, db: Session = Depends(get_db)):
         aptitude=request.aptitude,
         callback_url=callback_url,
         problem_ids=json.dumps([problem.id for problem in selected]),
+        aptitude_question_ids=json.dumps(selected_aptitude_ids),
         current_problem_index=0,
         integrity_violation_count=0,
         proctor_events="[]",
@@ -505,8 +545,15 @@ def submit_candidate_aptitude(
     if any(answer < 0 or answer > 3 for answer in submission.answers):
         raise HTTPException(status_code=422, detail="Each answer must select one of the four options.")
 
-    correct = sum(answer == expected for answer, expected in zip(submission.answers, APTITUDE_ANSWER_KEY))
-    score = round(correct * 100 / len(APTITUDE_ANSWER_KEY))
+    selected_aptitude_ids = _json_value(assessment.aptitude_question_ids, [])
+    if not is_valid_aptitude_question_ids(selected_aptitude_ids):
+        raise HTTPException(status_code=409, detail="This assessment's aptitude questions are unavailable.")
+    try:
+        answer_key = aptitude_answer_key(selected_aptitude_ids)
+    except KeyError as error:
+        raise HTTPException(status_code=409, detail="This assessment's aptitude questions are unavailable.") from error
+    correct = sum(answer == expected for answer, expected in zip(submission.answers, answer_key))
+    score = round(correct * 100 / len(answer_key))
     record_aptitude_score(assessment, score)
     advance_assessment(assessment)
     db.commit()

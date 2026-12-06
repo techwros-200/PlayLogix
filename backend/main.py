@@ -182,6 +182,7 @@ async def process_candidate_submission(
         return {
             "problem_title": problem.title,
             "submission_type": evaluation_type,
+            "submission_received": evaluation_type == "submit",
             **({"test_results": assessment_test_results} if evaluation_type == "run" else {}),
         }
 

@@ -6,14 +6,6 @@ import { API_BASE, authHeaders } from '../../lib/api';
 import { Loader } from '../../components/ui/Loader';
 import { useAuth } from '../../contexts/AuthContext';
 
-const aptitudeQuestions = [
-  { prompt: 'What number comes next: 2, 6, 12, 20, 30, …?', options: ['36', '40', '42', '44'] },
-  { prompt: 'All glims are norks. Some norks are blims. Can we conclude that some glims are blims?', options: ['Yes', 'No', 'Cannot be determined', 'Only if all norks are blims'] },
-  { prompt: 'Five machines make five parts in five minutes. How long do 100 machines take to make 100 parts?', options: ['5 minutes', '20 minutes', '100 minutes', '1 minute'] },
-  { prompt: 'A group is split in a 3:5 ratio. If there are 40 people, how many are in the smaller group?', options: ['10', '15', '20', '25'] },
-  { prompt: 'What is 15% of 200?', options: ['20', '25', '30', '35'] },
-];
-
 interface AssessmentQuestion {
   id: number;
   problem_key: string;
@@ -24,6 +16,12 @@ interface AssessmentQuestion {
   examples: { input?: string; output?: string }[];
   constraints: string[];
   starter_code: Record<string, string>;
+}
+
+interface AssessmentAptitudeQuestion {
+  id: string;
+  prompt: string;
+  options: string[];
 }
 
 interface AssessmentSession {
@@ -38,6 +36,7 @@ interface AssessmentSession {
   deadline_at: string | null;
   remaining_seconds: number | null;
   aptitude: boolean;
+  aptitude_questions: AssessmentAptitudeQuestion[];
   aptitude_completed: boolean;
   integrity_violation_count: number;
   max_integrity_violations: number;
@@ -86,16 +85,12 @@ export function AssessmentPage() {
   const [guidelinesAccepted, setGuidelinesAccepted] = useState(false);
   const [language, setLanguage] = useState('python3');
   const [code, setCode] = useState('');
-  const [answers, setAnswers] = useState<number[]>(() => {
-    try {
-      const stored = sessionStorage.getItem(`playlogix-assessment-${id}-aptitude`);
-      return stored ? JSON.parse(stored) as number[] : Array(aptitudeQuestions.length).fill(-1);
-    } catch { return Array(aptitudeQuestions.length).fill(-1); }
-  });
+  const [answers, setAnswers] = useState<number[]>(Array(5).fill(-1));
   const [aptitudeQuestionIndex, setAptitudeQuestionIndex] = useState(0);
   const [evaluating, setEvaluating] = useState(false);
   const [lastResult, setLastResult] = useState<AssessmentTestResult[] | null>(null);
   const [submitted, setSubmitted] = useState(false);
+  const [submissionMessage, setSubmissionMessage] = useState('');
   const [submittingAptitude, setSubmittingAptitude] = useState(false);
   const [now, setNow] = useState(Date.now());
   const [needsFullscreen, setNeedsFullscreen] = useState(false);
@@ -232,7 +227,26 @@ export function AssessmentPage() {
     setCode(savedCode ?? question.starter_code[initialLanguage] ?? '');
     setLastResult(null);
     setSubmitted(false);
+    setSubmissionMessage('');
   }, [id, session?.question?.id]);
+
+  const aptitudeQuestionOrderKey = session?.aptitude_questions.map((question) => question.id).join('|') ?? '';
+  const aptitudeQuestionCount = session?.aptitude_questions.length ?? 0;
+  useEffect(() => {
+    if (!aptitudeQuestionCount) return;
+    const storageKey = `playlogix-assessment-${id}-aptitude-${aptitudeQuestionOrderKey}`;
+    try {
+      const stored = sessionStorage.getItem(storageKey);
+      const restored = stored ? JSON.parse(stored) as unknown : null;
+      const valid = Array.isArray(restored)
+        && restored.length === aptitudeQuestionCount
+        && restored.every((answer) => Number.isInteger(answer) && answer >= -1 && answer <= 3);
+      setAnswers(valid ? restored as number[] : Array(aptitudeQuestionCount).fill(-1));
+    } catch {
+      setAnswers(Array(aptitudeQuestionCount).fill(-1));
+    }
+    setAptitudeQuestionIndex(0);
+  }, [id, aptitudeQuestionCount, aptitudeQuestionOrderKey]);
 
   const enterFullscreen = async () => {
     if (document.fullscreenElement) return true;
@@ -278,6 +292,7 @@ export function AssessmentPage() {
     setEvaluating(true);
     setError('');
     setLastResult(null);
+    setSubmissionMessage('');
     try {
       const form = new FormData();
       form.append('problem_key', session.question.problem_key);
@@ -288,7 +303,7 @@ export function AssessmentPage() {
       const response = await fetch(`${API_BASE}/api/evaluate`, {
         method: 'POST', headers: await authHeaders(), body: form,
       });
-      const body = await response.json() as { detail?: string; test_results?: AssessmentTestResult[] };
+      const body = await response.json() as { detail?: string; test_results?: AssessmentTestResult[]; submission_received?: boolean };
       if (!response.ok) {
         if (response.status === 409) await loadSession();
         throw new Error(body.detail ?? 'Code evaluation failed.');
@@ -297,6 +312,9 @@ export function AssessmentPage() {
       else {
         setLastResult(null);
         setSubmitted(true);
+        setSubmissionMessage(body.submission_received
+          ? 'Your submission was received and recorded. You can continue to the next question.'
+          : 'Your submission was received. You can continue to the next question.');
       }
     } catch (evaluationError) {
       setError(evaluationError instanceof Error ? evaluationError.message : 'Code evaluation failed.');
@@ -331,7 +349,7 @@ export function AssessmentPage() {
       const body = await response.json() as AssessmentSession & { detail?: string };
       if (!response.ok) throw new Error(body.detail ?? 'Could not submit aptitude answers.');
       applySession(body);
-      sessionStorage.removeItem(`playlogix-assessment-${id}-aptitude`);
+      sessionStorage.removeItem(`playlogix-assessment-${id}-aptitude-${aptitudeQuestionOrderKey}`);
     } catch (aptitudeError) {
       setError(aptitudeError instanceof Error ? aptitudeError.message : 'Could not submit aptitude answers.');
       if (session?.deadline_at && Date.now() >= new Date(session.deadline_at).getTime()) void loadSession();
@@ -358,7 +376,7 @@ export function AssessmentPage() {
   const updateAnswer = (index: number, answer: number) => {
     setAnswers((current) => {
       const next = current.map((value, answerIndex) => answerIndex === index ? answer : value);
-      sessionStorage.setItem(`playlogix-assessment-${id}-aptitude`, JSON.stringify(next));
+      sessionStorage.setItem(`playlogix-assessment-${id}-aptitude-${aptitudeQuestionOrderKey}`, JSON.stringify(next));
       return next;
     });
   };
@@ -385,6 +403,7 @@ export function AssessmentPage() {
     ? Math.max(0, Math.ceil((new Date(session.deadline_at).getTime() - now) / 1000))
     : null;
   const activeQuestion = session.question;
+  const aptitudeQuestions = session.aptitude_questions;
   const answeredAptitudeCount = answers.filter((answer) => answer >= 0).length;
 
   return (
@@ -468,6 +487,7 @@ export function AssessmentPage() {
                 </dl>
               </li>)}</ol>}
             </div>}
+            {submissionMessage && <div role="status" aria-live="polite" className="mt-4 rounded-lg border border-emerald-500/25 bg-emerald-500/[0.08] p-4 text-sm text-emerald-200"><CheckCircle2 className="mr-2 inline h-4 w-4" />{submissionMessage}</div>}
           </article>
 
           <div className="flex min-h-0 flex-col bg-[#0d0f16]">

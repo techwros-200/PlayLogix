@@ -21,6 +21,7 @@ _NEW_COLUMNS = {
     ],
     "coding_assessments": [
         ("candidate_email", "VARCHAR"),
+        ("aptitude_question_ids", "VARCHAR NOT NULL DEFAULT '[]'"),
         ("started_at", "TIMESTAMP"),
         ("guidelines_accepted_at", "TIMESTAMP"),
         ("current_section", "VARCHAR"),

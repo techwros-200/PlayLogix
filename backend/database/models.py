@@ -73,6 +73,7 @@ class CodingAssessment(Base):
     aptitude = Column(Boolean, nullable=False, default=False)
     callback_url = Column(String, nullable=True)
     problem_ids = Column(String, nullable=False)  # JSON array
+    aptitude_question_ids = Column(String, nullable=False, default="[]")  # JSON array of server-owned aptitude question IDs
     candidate_user_id = Column(String, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
     status = Column(String, nullable=False, default="pending")
     started_at = Column(DateTime, nullable=True)
