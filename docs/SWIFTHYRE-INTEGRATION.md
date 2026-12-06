@@ -21,7 +21,7 @@ Accept: application/json
 Content-Type: application/json
 ```
 
-Create and result-pull endpoints require this key. Candidate-link endpoints use the opaque assessment ID as a bearer link; the completion endpoint additionally requires the candidate's PlayLogix/Supabase access token. The SwiftHyre API key is not a candidate token.
+Create and result-pull endpoints require this key. Candidates must register or sign in with a verified PlayLogix account to open the assessment. The partner API key is never used in the candidate browser.
 
 Partners use this documented PlayLogix API to create assessments and fetch results. PlayLogix evaluates coding submissions through its internal Judge0 service. Partner keys do not grant direct access to Judge0, and Judge0 credentials or service URLs must not be shared with partners.
 
@@ -49,6 +49,7 @@ Request:
 {
   "candidate_id": "app-8f3c1b2a",
   "candidate_name": "Ada Lovelace",
+  "candidate_email": "ada@example.com",
   "difficulty_level": "medium",
   "dsa_count": 2,
   "aptitude": true,
@@ -60,7 +61,8 @@ Request:
 |---|---|---:|---|
 | `candidate_id` | string | Yes | 1–200 characters; SwiftHyre ID echoed in results |
 | `candidate_name` | string | Yes | 1–200 characters |
-| `difficulty_level` | string | Yes | `easy`, `medium`, or `hard` (lowercase) |
+| `candidate_email` | string | Yes | Verified PlayLogix account email used to bind this invitation |
+| `difficulty_level` | string | Yes | `medium` or `hard` (lowercase) |
 | `dsa_count` | integer | No | 1–10; defaults to `2` |
 | `aptitude` | boolean | Yes | Adds the five-question aptitude section when `true` |
 | `callback_url` | string | No | Public HTTPS URL; requires webhook configuration |
@@ -91,6 +93,7 @@ curl --fail-with-body \
   -d '{
     "candidate_id":"app-8f3c1b2a",
     "candidate_name":"Ada Lovelace",
+    "candidate_email":"ada@example.com",
     "difficulty_level":"medium",
     "dsa_count":2,
     "aptitude":true
@@ -99,29 +102,34 @@ curl --fail-with-body \
 
 Set `PLAYLOGIX_BASE_URL` to the production base URL above. Keep the API key in a server-side secret store.
 
-## Candidate completion flow
+## Candidate assessment workflow
 
-SwiftHyre sends the returned `assessment_link` to the candidate. Candidates use or create a PlayLogix account to submit code. The first authenticated account to submit for an assessment is bound to it; PlayLogix does not compare that account's email to `candidate_id`.
+SwiftHyre sends the returned `assessment_link` to the candidate. The candidate registers or signs in with the invited, email-verified address, confirms the assessment guidelines, and starts in full-screen mode. PlayLogix checks the account email against the required `candidate_email` and binds that account to the attempt.
 
-The candidate page loads the assigned problem set and aptitude requirement. It supports these candidate-side requests:
+The assessment runs in its own full-screen page with no dashboard or workspace navigation. It presents one assigned coding question at a time, with a server-enforced **30-minute limit per question**. If aptitude is included, the five questions share **one 5-minute total limit**. Expired questions are skipped; expired aptitude is scored zero. The attempt completes automatically after the last section.
 
-| Method and path | Auth | Purpose |
-|---|---|---|
-| `GET /assessment-links/{assessment_id}` | Assessment link ID | Load candidate name, assigned problems, status, and aptitude state |
-| `POST /assessment-links/{assessment_id}/aptitude` | Assessment link ID | Submit the aptitude answers once |
-| `POST /assessment-links/{assessment_id}/complete` | Candidate PlayLogix Bearer token | Finish and score the assessment; triggers callback if configured |
+Copy, cut, paste, and the context menu are blocked in the browser page. Refreshing, switching tabs, or leaving full-screen is recorded and warns the candidate. The fifth detected violation cancels the attempt and the candidate is told to contact the assessment administrator. Browsers cannot reliably prevent operating-system app switching, external devices, or modified clients; these controls detect common interruptions but do not provide high-stakes remote proctoring.
 
-The aptitude request contains exactly five integer answer indexes, each from `0` to `3`, in displayed question order:
+The candidate-side endpoints require the candidate's PlayLogix Bearer token:
+
+| Method and path | Purpose |
+|---|---|
+| `GET /assessment-links/{assessment_id}/session` | Claim/restore the signed-in candidate session and retrieve only the current question |
+| `POST /assessment-links/{assessment_id}/start` | Accept guidelines and start the server-side timer |
+| `POST /assessment-links/{assessment_id}/integrity-violations` | Record a refresh, tab change, or full-screen exit |
+| `POST /assessment-links/{assessment_id}/advance` | Move to the next coding question or section |
+| `POST /assessment-links/{assessment_id}/aptitude` | Submit all five aptitude answers before the shared deadline |
+| `POST /api/evaluate` | Run or submit code for the current question only |
+
+The aptitude request contains five integer answer indexes, each from `0` to `3`, in displayed question order:
 
 ```json
 {"answers":[2,2,0,1,2]}
 ```
 
-The aptitude score is returned as a percentage. Answers are single-submit; a second submission returns `409`. If aptitude was requested, it must be submitted before the candidate can finish.
+Coding evaluation uses the existing PlayLogix judge. Run results are not scored; Submit records the best score for that problem. Candidate responses contain only an aggregate percentage, not hidden test inputs or expected outputs. A candidate cannot evaluate another assigned question early, use normal problem browsing while the attempt is pending/active, or use the standard workspace to submit code.
 
-Coding submissions are evaluated by the existing PlayLogix judge. The candidate app includes the `assessment_id` on the authenticated `/api/evaluate` submit request. **Run** does not count as an assessment submission; **Submit** does. Only assigned problems can be submitted in assessment mode.
-
-The candidate explicitly selects **Finish assessment**. Unattempted coding problems score zero; each attempted problem uses its best recorded test-case percentage. `dsa_score` is the average of those problem scores. If aptitude is enabled, the overall `score` is the rounded average of `dsa_score` and `aptitude_score`; otherwise it equals `dsa_score`. Scores are integers from 0 to 100.
+Unattempted or skipped questions score zero. `dsa_score` is the average of the best recorded per-question scores. If aptitude is enabled, overall `score` is the rounded average of `dsa_score` and `aptitude_score`; otherwise it equals `dsa_score`. Scores are integers from 0 to 100.
 
 ## 2. Pull results
 
@@ -131,28 +139,31 @@ GET /assessments/{provider_assessment_id}/results
 
 Use the same API-key headers as assessment creation.
 
-Pending response (`200`):
+Pending / active response (`200`):
 
 ```json
 {
   "assessment_id": "plx-<opaque-id>",
   "candidate_id": "app-8f3c1b2a",
-  "status": "pending"
+  "status": "in_progress",
+  "integrity_violation_count": 1
 }
 ```
 
-The status remains `pending` until the candidate finishes. There is no separate `in_progress` status. Completed response (`200`):
+Statuses are `pending`, `in_progress`, `completed`, or `cancelled`. `cancelled` includes `integrity_violation_count` and has no score. Completed response (`200`):
 
 ```json
 {
   "assessment_id": "plx-<opaque-id>",
   "provider_assessment_id": "plx-<opaque-id>",
   "candidate_id": "app-8f3c1b2a",
+  "candidate_email": "ada@example.com",
   "status": "completed",
   "score": 90,
   "dsa_score": 100,
   "aptitude_score": 80,
   "summary": "Completed the coding assessment (2/2 problems fully solved). Aptitude section completed.",
+  "integrity_violation_count": 1,
   "details": {
     "12": {"problem_title": "Two Sum", "score": 100},
     "31": {"problem_title": "Merge Intervals", "score": 100},
@@ -194,6 +205,7 @@ PlayLogix retries connection failures, `429`, and `5xx` responses up to three at
 |---:|---|---|
 | `200` | Assessment created, status read, or candidate action accepted | Use returned body |
 | `401` | Missing or invalid API key / candidate token | Check the correct credential for that endpoint |
+| `403` | Candidate email does not match the invite, or an isolated assessment blocks this route | Sign in with the invited account and use the assessment link |
 | `429` | Partner API key has reached its request limit | Ask the PlayLogix administrator to review usage or raise the limit |
 | `404` | Unknown assessment ID | Check the stored provider ID |
 | `409` | Assessment already completed, aptitude already submitted, or candidate account conflict | Do not retry unchanged request |

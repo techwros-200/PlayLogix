@@ -15,7 +15,6 @@ import type { Problem, Submission } from '../../types';
 import { ProblemSet } from '../dashboard/components/ProblemSet';
 import { useProblems } from '../../hooks/useProblems';
 import { Loader } from '../../components/ui/Loader';
-import { API_BASE } from '../../lib/api';
 
 const LANGUAGE_LABELS: Record<string, string> = {
   javascript: 'JavaScript',
@@ -37,14 +36,13 @@ export function Workspace() {
   const hackathonParam = Number(searchParams.get('hackathon'));
   const hackathonId = Number.isInteger(hackathonParam) && hackathonParam > 0 ? hackathonParam : undefined;
   const assessmentId = searchParams.get('assessment_id') || undefined;
-  const [assessmentProblemIds, setAssessmentProblemIds] = useState<number[] | null>(assessmentId ? null : []);
-  const assessmentLoading = Boolean(assessmentId && assessmentProblemIds === null);
-  const workspaceProblems = assessmentId && assessmentProblemIds
-    ? problems.filter((candidate) => assessmentProblemIds.includes(candidate.id))
-    : problems;
-  const problem = workspaceProblems.find(p => p.id === Number(id));
+  const problem = problems.find(p => p.id === Number(id));
   const [contest, setContest] = useState<{ id: number; title: string; endsAt: number } | undefined>();
   const isMobile = useMediaQuery('(max-width: 768px)');
+
+  useEffect(() => {
+    if (assessmentId) navigate(`/assessment/${encodeURIComponent(assessmentId)}`, { replace: true });
+  }, [assessmentId, navigate]);
 
 
 
@@ -52,19 +50,6 @@ export function Workspace() {
   const [code, setCode] = useState<string>(problem ? starterFor(problem, language) : '');
   const [prevKey, setPrevKey] = useState<string>(`${problem?.id}-javascript`);
   const [isProblemListOpen, setIsProblemListOpen] = useState(false);
-
-  useEffect(() => {
-    if (!assessmentId) return;
-    let cancelled = false;
-    fetch(`${API_BASE}/api/integrations/v1/assessment-links/${encodeURIComponent(assessmentId)}`)
-      .then(async (response) => {
-        if (!response.ok) throw new Error('Assessment link is invalid or expired.');
-        return response.json() as Promise<{ problem_ids: number[] }>;
-      })
-      .then((assessment) => { if (!cancelled) setAssessmentProblemIds(assessment.problem_ids); })
-      .catch(() => { if (!cancelled) setAssessmentProblemIds([]); });
-    return () => { cancelled = true; };
-  }, [assessmentId]);
 
   if (problem && `${problem.id}-${language}` !== prevKey) {
     // Generated problems only ship Python starter code, so fall back to a language that has some.
@@ -158,11 +143,8 @@ export function Workspace() {
     }
   }, [loading, testResults, isSubmitAction, code, problem?.id, language, problem]);
 
-  if (problemsLoading || assessmentLoading) return <Loader fullScreen label="Loading problem…" />;
-
-  if (assessmentId && assessmentProblemIds?.length === 0) {
-    return <div className="flex h-screen items-center justify-center text-text-base">This assessment link is invalid.</div>;
-  }
+  if (assessmentId) return <Loader fullScreen label="Opening secure assessment…" />;
+  if (problemsLoading) return <Loader fullScreen label="Loading problem…" />;
 
   if (!problem) {
     return (
@@ -181,7 +163,7 @@ export function Workspace() {
   const handleReset = () => setCode(starterFor(problem, language));
   const handleSubmit = async () => {
     setIsSubmitAction(true);
-    await evaluate(problem.problem_key, code, language, hackathonId, assessmentId);
+    await evaluate(problem.problem_key, code, language, hackathonId);
   };
 
   const handleLanguageChange = (newLang: string) => {
@@ -189,13 +171,12 @@ export function Workspace() {
     setCode(starterFor(problem, newLang));
   };
 
-  const currentIndex = workspaceProblems.findIndex(p => p.id === problem.id);
-  const prevProblem = currentIndex > 0 ? workspaceProblems[currentIndex - 1] : undefined;
-  const nextProblem = currentIndex >= 0 && currentIndex < workspaceProblems.length - 1 ? workspaceProblems[currentIndex + 1] : undefined;
-  const assessmentQuery = assessmentId ? `?assessment_id=${encodeURIComponent(assessmentId)}` : '';
+  const currentIndex = problems.findIndex(p => p.id === problem.id);
+  const prevProblem = currentIndex > 0 ? problems[currentIndex - 1] : undefined;
+  const nextProblem = currentIndex >= 0 && currentIndex < problems.length - 1 ? problems[currentIndex + 1] : undefined;
 
-  const handlePrev = prevProblem ? () => { setIsProblemListOpen(false); navigate(`/problem/${prevProblem.id}${assessmentQuery}`); } : undefined;
-  const handleNext = nextProblem ? () => { setIsProblemListOpen(false); navigate(`/problem/${nextProblem.id}${assessmentQuery}`); } : undefined;
+  const handlePrev = prevProblem ? () => { setIsProblemListOpen(false); navigate(`/problem/${prevProblem.id}`); } : undefined;
+  const handleNext = nextProblem ? () => { setIsProblemListOpen(false); navigate(`/problem/${nextProblem.id}`); } : undefined;
 
   return (
     <div
@@ -239,7 +220,7 @@ export function Workspace() {
         onSubmit={handleSubmit} 
         onPrev={handlePrev}
         onNext={handleNext}
-        onOpenProblemList={assessmentId ? undefined : () => setIsProblemListOpen(true)}
+        onOpenProblemList={() => setIsProblemListOpen(true)}
         contest={contest && contest.id === hackathonId ? contest : undefined}
       />
 

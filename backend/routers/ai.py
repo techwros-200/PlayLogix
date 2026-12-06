@@ -14,7 +14,7 @@ from core.ratelimit import rate_limit
 from core.security import get_current_user
 from core.serialize import serialize_problem
 from database.connection import get_db
-from database.models import ComplexityAnalysis, Problem, User
+from database.models import CodingAssessment, ComplexityAnalysis, Problem, User
 
 router = APIRouter(prefix="/api")
 
@@ -90,7 +90,13 @@ def analyze_complexity(
 # ---------------------------------------------------------------- admin: drafts and generation
 
 @router.get("/admin/problems")
-def list_all_problems(db: Session = Depends(get_db), _: User = Depends(require_admin)):
+def list_all_problems(db: Session = Depends(get_db), admin: User = Depends(require_admin)):
+    active_assessment = db.query(CodingAssessment).filter(
+        CodingAssessment.candidate_user_id == admin.id,
+        CodingAssessment.status.in_(("pending", "in_progress")),
+    ).first()
+    if active_assessment:
+        raise HTTPException(status_code=403, detail="Admin problem access is disabled while you have an assessment to complete.")
     problems = db.query(Problem).options(joinedload(Problem.test_cases)).all()
     return [serialize_problem(p) for p in problems]
 

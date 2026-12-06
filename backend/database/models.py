@@ -14,6 +14,7 @@ class User(Base):
 
     id = Column(String, primary_key=True, index=True) # Supabase UUID
     email = Column(String, unique=True, index=True, nullable=False)
+    email_verified = Column(Boolean, nullable=False, default=False)
     name = Column(String, nullable=True)
     score = Column(Integer, default=0)
     questions_solved = Column(Integer, default=0)
@@ -66,6 +67,7 @@ class CodingAssessment(Base):
     id = Column(String, primary_key=True)  # opaque provider assessment ID
     candidate_id = Column(String, nullable=False, index=True)
     candidate_name = Column(String, nullable=False)
+    candidate_email = Column(String, nullable=True)
     difficulty = Column(String, nullable=False)
     dsa_count = Column(Integer, nullable=False)
     aptitude = Column(Boolean, nullable=False, default=False)
@@ -73,6 +75,14 @@ class CodingAssessment(Base):
     problem_ids = Column(String, nullable=False)  # JSON array
     candidate_user_id = Column(String, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
     status = Column(String, nullable=False, default="pending")
+    started_at = Column(DateTime, nullable=True)
+    guidelines_accepted_at = Column(DateTime, nullable=True)
+    current_section = Column(String, nullable=True)  # coding, aptitude, or null after completion
+    current_problem_index = Column(Integer, nullable=False, default=0)
+    section_started_at = Column(DateTime, nullable=True)
+    integrity_violation_count = Column(Integer, nullable=False, default=0)
+    proctor_events = Column(String, nullable=False, default="[]")
+    cancelled_at = Column(DateTime, nullable=True)
     score = Column(Float, nullable=True)
     aptitude_score = Column(Float, nullable=True)
     details = Column(String, nullable=True)  # JSON result details

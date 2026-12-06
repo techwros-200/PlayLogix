@@ -1,4 +1,5 @@
-import { BrowserRouter, Routes, Route } from 'react-router-dom';
+import { BrowserRouter, Routes, Route, Navigate, useLocation } from 'react-router-dom';
+import { useEffect, useState } from 'react';
 import { ThemeProvider } from './contexts/ThemeContext';
 import { AuthProvider } from './contexts/AuthContext';
 import { ProblemsProvider } from './contexts/ProblemsContext';
@@ -23,31 +24,56 @@ import './App.css';
 export default function App() {
   return (
     <ThemeProvider>
+      <BrowserRouter>
       <AuthProvider>
-        <ProblemsProvider>
-        <BrowserRouter>
-          <Routes>
-            <Route path="/" element={<LandingPage />} />
-            <Route path="/auth" element={<AuthPage />} />
-            <Route path="/assessment/:id" element={<AssessmentPage />} />
-
-            <Route element={<RequireAuth><DashboardLayout /></RequireAuth>}>
-              <Route path="/dashboard" element={<MainDashboardView />} />
-              <Route path="/problems" element={<ProblemsView />} />
-              <Route path="/stats" element={<StatsView />} />
-              <Route path="/saved" element={<SavedView />} />
-              <Route path="/lists" element={<ListsView />} />
-              <Route path="/hackathon" element={<HackathonView />} />
-              <Route path="/hackathon/:id" element={<HackathonDetail />} />
-            </Route>
-
-            <Route path="/problem/:id" element={<RequireAuth><Workspace /></RequireAuth>} />
-            <Route path="/admin" element={<RequireAuth><AdminProblemsPage /></RequireAuth>} />
-            <Route path="/admin/tokens" element={<RequireAuth><AdminTokensPage /></RequireAuth>} />
-          </Routes>
-        </BrowserRouter>
-        </ProblemsProvider>
+        <Routes>
+          <Route path="/assessment/:id" element={<RequireAuth><AssessmentPage /></RequireAuth>} />
+          <Route path="/auth" element={<AuthPage />} />
+          <Route path="/*" element={<ProblemsProvider><StandardRoutes /></ProblemsProvider>} />
+        </Routes>
       </AuthProvider>
+      </BrowserRouter>
     </ThemeProvider>
+  );
+}
+
+function StandardRoutes() {
+  const location = useLocation();
+  const [activeAssessment, setActiveAssessment] = useState(() => {
+    try { return localStorage.getItem('playlogix-active-assessment'); } catch { return null; }
+  });
+
+  useEffect(() => {
+    const sync = () => {
+      try { setActiveAssessment(localStorage.getItem('playlogix-active-assessment')); } catch { setActiveAssessment(null); }
+    };
+    window.addEventListener('storage', sync);
+    window.addEventListener('playlogix-assessment-lock-change', sync);
+    return () => {
+      window.removeEventListener('storage', sync);
+      window.removeEventListener('playlogix-assessment-lock-change', sync);
+    };
+  }, []);
+
+  if (activeAssessment && location.pathname !== '/auth') {
+    return <Navigate to={`/assessment/${encodeURIComponent(activeAssessment)}`} replace />;
+  }
+
+  return (
+    <Routes>
+      <Route path="/" element={<LandingPage />} />
+      <Route element={<RequireAuth><DashboardLayout /></RequireAuth>}>
+        <Route path="/dashboard" element={<MainDashboardView />} />
+        <Route path="/problems" element={<ProblemsView />} />
+        <Route path="/stats" element={<StatsView />} />
+        <Route path="/saved" element={<SavedView />} />
+        <Route path="/lists" element={<ListsView />} />
+        <Route path="/hackathon" element={<HackathonView />} />
+        <Route path="/hackathon/:id" element={<HackathonDetail />} />
+      </Route>
+      <Route path="/problem/:id" element={<RequireAuth><Workspace /></RequireAuth>} />
+      <Route path="/admin" element={<RequireAuth><AdminProblemsPage /></RequireAuth>} />
+      <Route path="/admin/tokens" element={<RequireAuth><AdminTokensPage /></RequireAuth>} />
+    </Routes>
   );
 }

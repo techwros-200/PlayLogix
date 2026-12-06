@@ -1,5 +1,6 @@
 import hashlib
 import json
+import re
 import secrets
 from datetime import datetime, timezone
 from typing import List, Literal, Optional
@@ -12,7 +13,14 @@ from sqlalchemy.orm import Session
 from config.settings import settings
 from database.connection import get_db
 from database.models import CodingAssessment, IntegrationToken, Problem, User, utcnow
-from core.assessments import complete_assessment, record_aptitude_score
+from core.assessment_sessions import (
+    MAX_INTEGRITY_VIOLATIONS,
+    apply_elapsed_time,
+    advance_assessment,
+    problem_ids,
+    section_deadline,
+)
+from core.assessments import record_aptitude_score
 from core.security import get_current_user
 from core.webhooks import deliver_result_webhook, result_payload, validate_public_webhook_url
 
@@ -23,7 +31,8 @@ admin_router = APIRouter(prefix="/api/admin/integration-tokens", tags=["admin in
 class CreateAssessment(BaseModel):
     candidate_id: str = Field(min_length=1, max_length=200, strip_whitespace=True)
     candidate_name: str = Field(min_length=1, max_length=200, strip_whitespace=True)
-    difficulty_level: Literal["easy", "medium", "hard"]
+    candidate_email: str = Field(min_length=3, max_length=320, strip_whitespace=True)
+    difficulty_level: Literal["medium", "hard"]
     dsa_count: int = Field(default=2, ge=1, le=10)
     aptitude: bool
     callback_url: Optional[AnyHttpUrl] = None
@@ -31,6 +40,15 @@ class CreateAssessment(BaseModel):
 
 class AptitudeSubmission(BaseModel):
     answers: List[int] = Field(min_items=5, max_items=5)
+
+
+class StartAssessmentRequest(BaseModel):
+    guidelines_accepted: Literal[True]
+
+
+class IntegrityViolation(BaseModel):
+    event_id: str = Field(min_length=8, max_length=80)
+    event_type: Literal["page_refresh", "tab_hidden", "fullscreen_exit"]
 
 
 class CreateIntegrationToken(BaseModel):
@@ -45,6 +63,75 @@ class UpdateIntegrationToken(BaseModel):
 
 
 APTITUDE_ANSWER_KEY = [2, 2, 0, 1, 2]
+
+
+def _candidate_assessment(db: Session, assessment_id: str, candidate: User, *, lock: bool = False) -> CodingAssessment:
+    query = db.query(CodingAssessment).filter(CodingAssessment.id == assessment_id)
+    if lock:
+        query = query.with_for_update()
+    assessment = query.first()
+    if not assessment:
+        raise HTTPException(status_code=404, detail="Assessment not found.")
+    if not candidate.email_verified:
+        raise HTTPException(status_code=403, detail="Verify your PlayLogix account email before opening this assessment.")
+    if assessment.candidate_user_id and assessment.candidate_user_id != candidate.id:
+        raise HTTPException(status_code=409, detail="This assessment is bound to another candidate account.")
+    if assessment.candidate_email and assessment.candidate_email.casefold() != (candidate.email or "").strip().casefold():
+        raise HTTPException(status_code=403, detail="Sign in with the email address invited to this assessment.")
+    return assessment
+
+
+def _json_value(value: Optional[str], fallback):
+    try:
+        return json.loads(value) if value else fallback
+    except (TypeError, ValueError):
+        return fallback
+
+
+def _assessment_session(db: Session, assessment: CodingAssessment, candidate: User) -> dict:
+    if apply_elapsed_time(assessment):
+        db.commit()
+    deadline = section_deadline(assessment)
+    remaining = max(0, int((deadline - utcnow()).total_seconds() + 0.999)) if deadline else None
+    question = None
+    if assessment.status == "in_progress" and assessment.current_section == "coding":
+        ids = problem_ids(assessment)
+        if assessment.current_problem_index < len(ids):
+            problem = db.query(Problem).filter(Problem.id == ids[assessment.current_problem_index]).first()
+            if problem:
+                question = {
+                    "id": problem.id,
+                    "problem_key": problem.problem_key,
+                    "title": problem.title,
+                    "difficulty": problem.difficulty,
+                    "target_function": problem.target_function,
+                    "description": problem.description,
+                    "examples": _json_value(problem.examples, []),
+                    "constraints": _json_value(problem.constraints, []),
+                    "starter_code": _json_value(problem.starter_code, {}),
+                }
+    return {
+        "assessment_id": assessment.id,
+        "candidate_name": assessment.candidate_name,
+        "candidate_email": candidate.email,
+        "status": assessment.status,
+        "current_section": assessment.current_section,
+        "current_problem_index": assessment.current_problem_index,
+        "question_count": len(problem_ids(assessment)),
+        "question": question,
+        "deadline_at": deadline.isoformat() + "Z" if deadline else None,
+        "remaining_seconds": remaining,
+        "aptitude": assessment.aptitude,
+        "aptitude_completed": assessment.aptitude_score is not None,
+        "integrity_violation_count": assessment.integrity_violation_count,
+        "max_integrity_violations": MAX_INTEGRITY_VIOLATIONS,
+        "score": round(assessment.score) if assessment.score is not None else None,
+    }
+
+
+def _queue_completion_webhook(background_tasks: BackgroundTasks, assessment: CodingAssessment, was_completed: bool) -> None:
+    if not was_completed and assessment.status == "completed" and assessment.callback_url:
+        background_tasks.add_task(deliver_result_webhook, assessment.callback_url, result_payload(assessment))
 
 
 def require_playlogix_key(
@@ -184,6 +271,9 @@ def revoke_integration_token(
 
 @router.post("/assessments", dependencies=[Depends(require_playlogix_key)])
 def create_assessment(request: CreateAssessment, db: Session = Depends(get_db)):
+    candidate_email = request.candidate_email.casefold() if request.candidate_email else None
+    if not candidate_email or not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", candidate_email):
+        raise HTTPException(status_code=422, detail="candidate_email must be a valid email address.")
     callback_url = str(request.callback_url) if request.callback_url else None
     if callback_url:
         if not settings.PLAYLOGIX_WEBHOOK_SECRET:
@@ -206,11 +296,15 @@ def create_assessment(request: CreateAssessment, db: Session = Depends(get_db)):
         id=assessment_id,
         candidate_id=request.candidate_id.strip(),
         candidate_name=request.candidate_name.strip(),
+        candidate_email=candidate_email,
         difficulty=difficulty,
         dsa_count=request.dsa_count,
         aptitude=request.aptitude,
         callback_url=callback_url,
         problem_ids=json.dumps([problem.id for problem in selected]),
+        current_problem_index=0,
+        integrity_violation_count=0,
+        proctor_events="[]",
     )
     db.add(assessment)
     db.commit()
@@ -221,48 +315,193 @@ def create_assessment(request: CreateAssessment, db: Session = Depends(get_db)):
 
 
 @router.get("/assessments/{assessment_id}/results", dependencies=[Depends(require_playlogix_key)])
-def get_assessment_results(assessment_id: str, db: Session = Depends(get_db)):
+def get_assessment_results(assessment_id: str, background_tasks: BackgroundTasks, db: Session = Depends(get_db)):
     assessment = db.query(CodingAssessment).filter(CodingAssessment.id == assessment_id).first()
     if not assessment:
         raise HTTPException(status_code=404, detail="Assessment not found.")
+    was_completed = assessment.status == "completed"
+    if apply_elapsed_time(assessment):
+        db.commit()
+    _queue_completion_webhook(background_tasks, assessment, was_completed)
 
     result = {
         "assessment_id": assessment.id,
         "candidate_id": assessment.candidate_id,
+        "candidate_email": assessment.candidate_email,
         "status": assessment.status,
+        "integrity_violation_count": assessment.integrity_violation_count,
     }
     if assessment.status == "completed":
-        return result_payload(assessment)
+        return {**result_payload(assessment), "integrity_violation_count": assessment.integrity_violation_count}
     return result
 
 
 @router.get("/assessment-links/{assessment_id}")
-def get_candidate_assessment(assessment_id: str, db: Session = Depends(get_db)):
-    """The unguessable assessment ID in the candidate link grants access to its assigned problems."""
-    assessment = db.query(CodingAssessment).filter(CodingAssessment.id == assessment_id).first()
-    if not assessment:
-        raise HTTPException(status_code=404, detail="Assessment not found.")
+def get_candidate_assessment(
+    assessment_id: str,
+    db: Session = Depends(get_db),
+    candidate: User = Depends(get_current_user),
+):
+    assessment = _candidate_assessment(db, assessment_id, candidate)
     return {
         "status": assessment.status,
-        "problem_ids": json.loads(assessment.problem_ids),
         "aptitude": assessment.aptitude,
         "candidate_name": assessment.candidate_name,
         "aptitude_completed": assessment.aptitude_score is not None,
+        "integrity_violation_count": assessment.integrity_violation_count,
     }
+
+
+@router.get("/assessment-links/{assessment_id}/session")
+def get_assessment_session(
+    assessment_id: str,
+    background_tasks: BackgroundTasks,
+    db: Session = Depends(get_db),
+    candidate: User = Depends(get_current_user),
+):
+    assessment = _candidate_assessment(db, assessment_id, candidate, lock=True)
+    if assessment.status == "pending":
+        active_other = db.query(CodingAssessment).filter(
+            CodingAssessment.candidate_user_id == candidate.id,
+            CodingAssessment.status == "in_progress",
+            CodingAssessment.id != assessment.id,
+        ).first()
+        if active_other:
+            raise HTTPException(status_code=409, detail="Finish your active assessment before opening another.")
+        if assessment.candidate_user_id is None:
+            db.query(CodingAssessment).filter(
+                CodingAssessment.id == assessment.id,
+                CodingAssessment.status == "pending",
+                CodingAssessment.candidate_user_id.is_(None),
+            ).update({CodingAssessment.candidate_user_id: candidate.id}, synchronize_session=False)
+            db.commit()
+            db.refresh(assessment)
+            if assessment.candidate_user_id != candidate.id:
+                raise HTTPException(status_code=409, detail="This assessment was claimed by another candidate account.")
+    was_completed = assessment.status == "completed"
+    session = _assessment_session(db, assessment, candidate)
+    _queue_completion_webhook(background_tasks, assessment, was_completed)
+    return session
+
+
+@router.post("/assessment-links/{assessment_id}/start")
+def start_candidate_assessment(
+    assessment_id: str,
+    request: StartAssessmentRequest,
+    background_tasks: BackgroundTasks,
+    db: Session = Depends(get_db),
+    candidate: User = Depends(get_current_user),
+):
+    if not request.guidelines_accepted:
+        raise HTTPException(status_code=422, detail="Accept the assessment guidelines before starting.")
+    assessment = _candidate_assessment(db, assessment_id, candidate, lock=True)
+    if assessment.status == "pending":
+        active_other = (
+            db.query(CodingAssessment)
+            .filter(
+                CodingAssessment.candidate_user_id == candidate.id,
+                CodingAssessment.status == "in_progress",
+                CodingAssessment.id != assessment.id,
+            )
+            .first()
+        )
+        if active_other:
+            raise HTTPException(status_code=409, detail="Finish your active assessment before starting another.")
+        assessment.candidate_user_id = candidate.id
+        assessment.started_at = utcnow()
+        assessment.guidelines_accepted_at = assessment.started_at
+        assessment.current_section = "coding"
+        assessment.current_problem_index = 0
+        assessment.section_started_at = assessment.started_at
+        assessment.status = "in_progress"
+        db.commit()
+    elif assessment.status not in ("in_progress", "completed", "cancelled"):
+        raise HTTPException(status_code=409, detail="This assessment cannot be started.")
+    was_completed = assessment.status == "completed"
+    session = _assessment_session(db, assessment, candidate)
+    _queue_completion_webhook(background_tasks, assessment, was_completed)
+    return session
+
+
+@router.post("/assessment-links/{assessment_id}/integrity-violations")
+def record_integrity_violation(
+    assessment_id: str,
+    violation: IntegrityViolation,
+    background_tasks: BackgroundTasks,
+    db: Session = Depends(get_db),
+    candidate: User = Depends(get_current_user),
+):
+    assessment = _candidate_assessment(db, assessment_id, candidate, lock=True)
+    was_completed = assessment.status == "completed"
+    if apply_elapsed_time(assessment):
+        db.commit()
+        session = _assessment_session(db, assessment, candidate)
+        _queue_completion_webhook(background_tasks, assessment, was_completed)
+        return session
+    if assessment.status != "in_progress":
+        return _assessment_session(db, assessment, candidate)
+
+    events = _json_value(assessment.proctor_events, [])
+    if any(event.get("event_id") == violation.event_id for event in events):
+        return _assessment_session(db, assessment, candidate)
+
+    now = utcnow()
+    events.append({"event_id": violation.event_id, "type": violation.event_type, "at": now.isoformat() + "Z"})
+    assessment.proctor_events = json.dumps(events[-MAX_INTEGRITY_VIOLATIONS:])
+    assessment.integrity_violation_count += 1
+    if assessment.integrity_violation_count >= MAX_INTEGRITY_VIOLATIONS:
+        assessment.status = "cancelled"
+        assessment.cancelled_at = now
+        assessment.current_section = None
+        assessment.section_started_at = None
+    db.commit()
+    return _assessment_session(db, assessment, candidate)
+
+
+@router.post("/assessment-links/{assessment_id}/advance")
+def advance_candidate_assessment(
+    assessment_id: str,
+    background_tasks: BackgroundTasks,
+    db: Session = Depends(get_db),
+    candidate: User = Depends(get_current_user),
+):
+    assessment = _candidate_assessment(db, assessment_id, candidate, lock=True)
+    was_completed = assessment.status == "completed"
+    if apply_elapsed_time(assessment):
+        db.commit()
+        session = _assessment_session(db, assessment, candidate)
+        _queue_completion_webhook(background_tasks, assessment, was_completed)
+        return session
+    if assessment.status != "in_progress":
+        return _assessment_session(db, assessment, candidate)
+    if assessment.current_section != "coding":
+        raise HTTPException(status_code=409, detail="The coding section is no longer active.")
+
+    advance_assessment(assessment)
+    db.commit()
+    session = _assessment_session(db, assessment, candidate)
+    _queue_completion_webhook(background_tasks, assessment, was_completed)
+    return session
 
 
 @router.post("/assessment-links/{assessment_id}/aptitude")
 def submit_candidate_aptitude(
     assessment_id: str,
     submission: AptitudeSubmission,
+    background_tasks: BackgroundTasks,
     db: Session = Depends(get_db),
+    candidate: User = Depends(get_current_user),
 ):
-    assessment = db.query(CodingAssessment).filter(CodingAssessment.id == assessment_id).with_for_update().first()
-    if not assessment:
-        raise HTTPException(status_code=404, detail="Assessment not found.")
+    assessment = _candidate_assessment(db, assessment_id, candidate, lock=True)
+    was_completed = assessment.status == "completed"
+    if apply_elapsed_time(assessment):
+        db.commit()
+        _queue_completion_webhook(background_tasks, assessment, was_completed)
+    if assessment.status != "in_progress" or assessment.current_section != "aptitude":
+        raise HTTPException(status_code=409, detail="The aptitude section is not active or its time has expired.")
     if not assessment.aptitude:
         raise HTTPException(status_code=409, detail="This assessment has no aptitude section.")
-    if assessment.status == "completed" or assessment.aptitude_score is not None:
+    if assessment.aptitude_score is not None:
         raise HTTPException(status_code=409, detail="Aptitude answers have already been submitted.")
     if any(answer < 0 or answer > 3 for answer in submission.answers):
         raise HTTPException(status_code=422, detail="Each answer must select one of the four options.")
@@ -270,30 +509,21 @@ def submit_candidate_aptitude(
     correct = sum(answer == expected for answer, expected in zip(submission.answers, APTITUDE_ANSWER_KEY))
     score = round(correct * 100 / len(APTITUDE_ANSWER_KEY))
     record_aptitude_score(assessment, score)
+    advance_assessment(assessment)
     db.commit()
-    return {"aptitude_score": score, "status": assessment.status}
+    session = _assessment_session(db, assessment, candidate)
+    _queue_completion_webhook(background_tasks, assessment, was_completed)
+    return {"aptitude_score": score, **session}
 
 
 @router.post("/assessment-links/{assessment_id}/complete")
 def complete_candidate_assessment(
     assessment_id: str,
-    background_tasks: BackgroundTasks,
     db: Session = Depends(get_db),
     candidate: User = Depends(get_current_user),
 ):
-    assessment = db.query(CodingAssessment).filter(CodingAssessment.id == assessment_id).with_for_update().first()
-    if not assessment:
-        raise HTTPException(status_code=404, detail="Assessment not found.")
-    if assessment.status == "completed":
-        raise HTTPException(status_code=409, detail="Assessment is already completed.")
-    if assessment.candidate_user_id and assessment.candidate_user_id != candidate.id:
-        raise HTTPException(status_code=409, detail="Assessment is linked to another candidate account.")
-    if assessment.aptitude and assessment.aptitude_score is None:
-        raise HTTPException(status_code=409, detail="Complete the aptitude section before finishing this assessment.")
-    assessment.candidate_user_id = candidate.id
-    complete_assessment(assessment)
-    db.commit()
-    if assessment.callback_url:
-        background_tasks.add_task(deliver_result_webhook, assessment.callback_url, result_payload(assessment))
-    return result_payload(assessment)
+    assessment = _candidate_assessment(db, assessment_id, candidate)
+    if assessment.status != "completed":
+        raise HTTPException(status_code=409, detail="Complete each timed assessment section before finishing.")
+    return {**result_payload(assessment), "integrity_violation_count": assessment.integrity_violation_count}
 

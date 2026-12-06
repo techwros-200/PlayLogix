@@ -11,10 +11,24 @@ import database.models  # noqa: F401  (registers every table on Base)
 # Columns added after the first release. create_all() only creates missing tables, never missing
 # columns, so existing databases (SQLite or Postgres) get them added here, idempotently.
 _NEW_COLUMNS = {
+    "users": [
+        ("email_verified", "BOOLEAN NOT NULL DEFAULT FALSE"),
+    ],
     "problems": [
         ("companies", "VARCHAR DEFAULT '[]'"),
         ("status", "VARCHAR DEFAULT 'published'"),
         ("collections", "VARCHAR DEFAULT '[]'"),
+    ],
+    "coding_assessments": [
+        ("candidate_email", "VARCHAR"),
+        ("started_at", "TIMESTAMP"),
+        ("guidelines_accepted_at", "TIMESTAMP"),
+        ("current_section", "VARCHAR"),
+        ("current_problem_index", "INTEGER NOT NULL DEFAULT 0"),
+        ("section_started_at", "TIMESTAMP"),
+        ("integrity_violation_count", "INTEGER NOT NULL DEFAULT 0"),
+        ("proctor_events", "VARCHAR NOT NULL DEFAULT '[]'"),
+        ("cancelled_at", "TIMESTAMP"),
     ],
 }
 

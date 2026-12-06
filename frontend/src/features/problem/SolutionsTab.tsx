@@ -1,8 +1,9 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import Editor from '@monaco-editor/react';
 import { Lock, Code2, ChevronDown } from 'lucide-react';
 import type { Problem, Submission } from '../../types';
 import { useTheme } from '../../contexts/ThemeContext';
+import { API_BASE, authHeaders } from '../../lib/api';
 
 interface Props {
   problem: Problem;
@@ -20,9 +21,30 @@ const LANGUAGE_LABELS: Record<string, string> = {
 export function SolutionsTab({ problem, submissions }: Props) {
   const { theme } = useTheme();
   const [language, setLanguage] = useState<string>('javascript');
+  const [solutionCodes, setSolutionCodes] = useState<Record<string, string>>({});
+  const [loadingSolution, setLoadingSolution] = useState(false);
   
   const hasAccepted = submissions.some(s => s.status === 'Accepted');
   const isUnlocked = submissions.length >= 3 || hasAccepted;
+
+  useEffect(() => {
+    if (!isUnlocked) return;
+    let cancelled = false;
+    setLoadingSolution(true);
+    void (async () => {
+      try {
+        const response = await fetch(`${API_BASE}/api/problems/${problem.id}/solution`, { headers: await authHeaders() });
+        if (!response.ok) throw new Error('Solution unavailable');
+        const body = await response.json() as { solution_code: Record<string, string> };
+        if (!cancelled) setSolutionCodes(body.solution_code);
+      } catch {
+        if (!cancelled) setSolutionCodes({});
+      } finally {
+        if (!cancelled) setLoadingSolution(false);
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [isUnlocked, problem.id]);
   
   if (!isUnlocked) {
     return (
@@ -41,7 +63,7 @@ export function SolutionsTab({ problem, submissions }: Props) {
     );
   }
 
-  const solutionCode = problem.solutionCode?.[language] || '// Solution not available in this language';
+  const solutionCode = loadingSolution ? 'Loading solution…' : solutionCodes[language] || '// Solution not available in this language';
 
   return (
     <div className="flex flex-col h-full bg-[var(--bg-panel)] relative">

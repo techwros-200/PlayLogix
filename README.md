@@ -64,6 +64,7 @@ Authorization: Bearer <PARTNER_API_KEY>
 {
   "candidate_id": "app-8f3c1b2a",
   "candidate_name": "Ada Lovelace",
+  "candidate_email": "ada@example.com",
   "difficulty_level": "medium",
   "dsa_count": 2,
   "aptitude": true,
@@ -71,9 +72,9 @@ Authorization: Bearer <PARTNER_API_KEY>
 }
 ```
 
-The response contains `provider_assessment_id` and a candidate-facing `assessment_link`. The link is an unguessable bearer token and remains usable until the assessment is completed. Candidates create or use a PlayLogix account to submit coding problems; the first account to submit is bound to that assessment. DSA problems are selected from the published problem bank at the requested difficulty. The optional aptitude section is a five-question multiple-choice quiz. Submissions are evaluated by PlayLogix's internal Judge0 service; partner keys do not grant direct Judge0 access. Set `PLAYLOGIX_WEBHOOK_SECRET` to enable callbacks; callback URLs must use HTTPS and resolve to public IP addresses.
+The response contains `provider_assessment_id` and a candidate-facing `assessment_link`. Candidates sign in with the invited, email-verified PlayLogix address and accept the assessment guidelines before starting. The full-screen assessment shows one medium or hard coding question at a time, with 30 minutes per question; five optional aptitude questions share a five-minute total limit. Tab changes, page refreshes, and leaving full-screen are counted; the fifth violation cancels the attempt. Copy/paste and normal dashboard navigation are disabled during an active assessment. PlayLogix evaluates submissions through its internal Judge0 service; partner keys do not grant direct Judge0 access. Set `PLAYLOGIX_WEBHOOK_SECRET` to enable callbacks; callback URLs must use HTTPS and resolve to public IP addresses.
 
-Candidates finish explicitly from the assessment page after submitting the aptitude section when included. Coding scores reflect each problem's best recorded test-case percentage; unattempted problems count as zero. Fetch results with `GET /api/integrations/v1/assessments/{provider_assessment_id}/results` and the same bearer key. It returns `status: "pending"` until the candidate finishes. Completed results include a normalized `score`, `dsa_score`, optional `aptitude_score`, and summary/details. On completion, PlayLogix sends that result as JSON with `X-Playlogix-Secret`; transient connection errors, HTTP 429, and HTTP 5xx responses are retried up to three times with short backoff. Redirects are not followed.
+The assessment finishes automatically after the final timed section. Coding scores use each question's best recorded test-case percentage; skipped or timed-out questions score zero. Fetch results with `GET /api/integrations/v1/assessments/{provider_assessment_id}/results` and the same bearer key. It returns `pending`, `in_progress`, `completed`, or `cancelled`. Completed results include a normalized `score`, `dsa_score`, optional `aptitude_score`, integrity violation count, and summary/details. On completion, PlayLogix sends that result as JSON with `X-Playlogix-Secret`; transient connection errors, HTTP 429, and HTTP 5xx responses are retried up to three times with short backoff. Redirects are not followed.
 
 ## 🛠️ Technology Stack
 

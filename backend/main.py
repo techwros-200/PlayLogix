@@ -1,5 +1,5 @@
 import json
-from typing import Optional 
+from typing import Literal, Optional
 from fastapi import FastAPI, Depends, HTTPException, UploadFile, Form, File
 from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy.orm import Session, joinedload
@@ -15,6 +15,7 @@ from core.serialize import serialize_problem
 from schemas.user import UserCreate, UserLogin, Token, UserResponse, ProfileUpdate
 from core.driver import generate_driver
 from core.assessments import record_problem_score, round_score
+from core.assessment_sessions import apply_elapsed_time, problem_ids
 from core.judge import evaluate_against_sandbox, JUDGE_OFFLINE
 from core.ratelimit import rate_limit
 from core.security import get_current_user
@@ -50,6 +51,7 @@ async def process_candidate_submission(
     code_file: Optional[UploadFile] = File(None),
     hackathon_id: Optional[int] = Form(None),
     assessment_id: Optional[str] = Form(None),
+    evaluation_type: Literal["run", "submit"] = Form("submit"),
     db: Session = Depends(get_db),
     current_user: User = Depends(rate_limit("evaluate", 30, 60))
 ):
@@ -70,6 +72,17 @@ async def process_candidate_submission(
             detail="Evaluation payload missing code inputs. Provide a 'user_code' string or attach a 'code_file'."
         )
 
+    active_assessment = (
+        db.query(CodingAssessment)
+        .filter(
+            CodingAssessment.candidate_user_id == current_user.id,
+            CodingAssessment.status.in_(("pending", "in_progress")),
+        )
+        .first()
+    )
+    if active_assessment and assessment_id != active_assessment.id:
+        raise HTTPException(status_code=403, detail="Use the active assessment workspace to evaluate code.")
+
     problem = db.query(Problem).filter(Problem.problem_key == problem_key).first()
     if not problem or (problem.status == "draft" and current_user.role != "admin"):
         raise HTTPException(status_code=404, detail=f"Challenge key '{problem_key}' not discovered.")
@@ -79,12 +92,18 @@ async def process_candidate_submission(
         assessment = db.query(CodingAssessment).filter(CodingAssessment.id == assessment_id).with_for_update().first()
         if not assessment:
             raise HTTPException(status_code=404, detail="Assessment not found.")
-        if assessment.status == "completed":
-            raise HTTPException(status_code=409, detail="Assessment is already completed.")
-        if problem.id not in json.loads(assessment.problem_ids):
-            raise HTTPException(status_code=403, detail="This problem is not part of the assessment.")
-        if assessment.candidate_user_id and assessment.candidate_user_id != current_user.id:
-            raise HTTPException(status_code=409, detail="Assessment is linked to another candidate account.")
+        if apply_elapsed_time(assessment):
+            db.commit()
+            raise HTTPException(status_code=409, detail="The question timer expired. The next assessment section is ready.")
+        if assessment.status != "in_progress":
+            raise HTTPException(status_code=409, detail="This assessment is no longer active.")
+        if assessment.candidate_user_id != current_user.id:
+            raise HTTPException(status_code=409, detail="This assessment is bound to another candidate account.")
+        if assessment.current_section != "coding":
+            raise HTTPException(status_code=409, detail="The coding section is not active.")
+        assigned = problem_ids(assessment)
+        if assessment.current_problem_index >= len(assigned) or problem.id != assigned[assessment.current_problem_index]:
+            raise HTTPException(status_code=403, detail="Only the current assessment question can be evaluated.")
 
     contest = check_contest_submission(db, hackathon_id, current_user, problem) if hackathon_id is not None else None
 
@@ -127,14 +146,14 @@ async def process_candidate_submission(
     pass_percentage = (total_passed / len(problem.test_cases)) * 100 if len(problem.test_cases) > 0 else 0
 
     if assessment is not None:
-        assessment.candidate_user_id = current_user.id
-        record_problem_score(assessment, problem.id, problem.title, round_score(pass_percentage))
-        db.commit()
+        if evaluation_type == "submit":
+            record_problem_score(assessment, problem.id, problem.title, round_score(pass_percentage))
+            db.commit()
 
     if contest is not None:
         record_contest_submission(db, contest, current_user, problem, passed=pass_percentage == 100)
 
-    if pass_percentage == 100:
+    if assessment is None and pass_percentage == 100:
         # Points and the solved tick are awarded once per problem, however often it is resubmitted.
         already = db.query(UserSolve).filter(UserSolve.user_id == current_user.id, UserSolve.problem_id == problem.id).first()
         if not already:
@@ -142,6 +161,13 @@ async def process_candidate_submission(
             current_user.questions_solved += 1
             current_user.score += 100 # Arbitrary 100 points per problem
             db.commit()
+
+    if assessment is not None:
+        return {
+            "problem_title": problem.title,
+            "pass_percentage": pass_percentage,
+            "submission_type": evaluation_type,
+        }
 
     return {
         "problem_title": problem.title,
@@ -230,9 +256,39 @@ async def create_problem(problem_data: ProblemCreate, db: Session = Depends(get_
     return {"message": "Problem created successfully", "problem_id": new_problem.id}
 
 @app.get("/api/problems")
-async def get_problems(db: Session = Depends(get_db)):
+async def get_problems(db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
+    active_assessment = db.query(CodingAssessment).filter(
+        CodingAssessment.candidate_user_id == current_user.id,
+        CodingAssessment.status.in_(("pending", "in_progress")),
+    ).first()
+    if active_assessment:
+        raise HTTPException(status_code=403, detail="Problem browsing is disabled while you have an assessment to complete.")
     problems = db.query(Problem).options(joinedload(Problem.test_cases)).filter(Problem.status != "draft").all()
-    return [serialize_problem(p) for p in problems]
+    serialized = [serialize_problem(p) for p in problems]
+    for problem in serialized:
+        problem.pop("solution_code", None)
+    return serialized
+
+
+@app.get("/api/problems/{problem_id}/solution")
+async def get_problem_solution(
+    problem_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    active_assessment = db.query(CodingAssessment).filter(
+        CodingAssessment.candidate_user_id == current_user.id,
+        CodingAssessment.status.in_(("pending", "in_progress")),
+    ).first()
+    if active_assessment:
+        raise HTTPException(status_code=403, detail="Solutions are disabled while you have an assessment to complete.")
+    problem = db.query(Problem).filter(Problem.id == problem_id, Problem.status != "draft").first()
+    if not problem:
+        raise HTTPException(status_code=404, detail="Problem not found.")
+    try:
+        return {"solution_code": json.loads(problem.solution_code or "{}")}
+    except ValueError:
+        return {"solution_code": {}}
 
 @app.delete("/api/problems/{problem_id}")
 async def delete_problem(problem_id: int, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):

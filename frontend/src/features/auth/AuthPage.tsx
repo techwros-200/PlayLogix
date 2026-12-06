@@ -11,6 +11,13 @@ export const AuthPage: React.FC = () => {
   const { isAuthenticated } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
+  const requestedRedirect = new URLSearchParams(location.search).get('redirect');
+  const safeAssessmentRedirect = requestedRedirect?.startsWith('/assessment/') && !requestedRedirect.startsWith('//')
+    ? requestedRedirect
+    : null;
+  const priorLocation = (location.state as { from?: { pathname?: string; search?: string; hash?: string } } | null)?.from;
+  const returnTo = safeAssessmentRedirect
+    ?? (priorLocation ? `${priorLocation.pathname ?? '/'}${priorLocation.search ?? ''}${priorLocation.hash ?? ''}` : '/dashboard');
 
   const [isLogin, setIsLogin] = useState(false);
   const [email, setEmail] = useState('');
@@ -72,10 +79,9 @@ export const AuthPage: React.FC = () => {
 
   useEffect(() => {
     if (isAuthenticated) {
-      const from = (location.state as { from?: { pathname?: string; search?: string; hash?: string } } | null)?.from;
-      navigate(from ? `${from.pathname ?? '/'}${from.search ?? ''}${from.hash ?? ''}` : '/dashboard', { replace: true });
+      navigate(returnTo, { replace: true });
     }
-  }, [isAuthenticated, location.state, navigate]);
+  }, [isAuthenticated, returnTo, navigate]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -120,7 +126,7 @@ export const AuthPage: React.FC = () => {
           options: {
             // Send the confirmation link back to the site the user signed up on (not the Supabase project's
             // default Site URL, which is localhost). This origin must be in Supabase's Redirect URLs list.
-            emailRedirectTo: `${window.location.origin}/auth`,
+            emailRedirectTo: `${window.location.origin}/auth?redirect=${encodeURIComponent(returnTo)}`,
             data: {
               full_name: `${firstName} ${surname}`.trim(),
               photo_url: finalPhotoUrl

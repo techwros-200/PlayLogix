@@ -12,7 +12,8 @@ export const RequireAuth: React.FC<{ children: React.ReactNode }> = ({ children 
 
   if (!isAuthenticated) {
     // Redirect to auth page but save the location they were trying to go to
-    return <Navigate to="/auth" state={{ from: location }} replace />;
+    const returnTo = `${location.pathname}${location.search}${location.hash}`;
+    return <Navigate to={`/auth?redirect=${encodeURIComponent(returnTo)}`} state={{ from: location }} replace />;
   }
 
   return <>{children}</>;

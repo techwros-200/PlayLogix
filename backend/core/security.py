@@ -37,6 +37,7 @@ def get_current_user(credentials: HTTPAuthorizationCredentials = Depends(securit
     user_data = response.json()
     user_id = user_data.get("id")
     email = user_data.get("email")
+    email_verified = bool(user_data.get("email_confirmed_at") or user_data.get("confirmed_at"))
     user_metadata = user_data.get("user_metadata", {})
     full_name = user_metadata.get("full_name", "")
     photo_url = user_metadata.get("photo_url", None)
@@ -53,6 +54,7 @@ def get_current_user(credentials: HTTPAuthorizationCredentials = Depends(securit
         user = User(
             id=user_id,
             email=email if email else f"{user_id}@supabase.auth",
+            email_verified=email_verified,
             name=full_name,
             photo_url=photo_url,
             score=0,
@@ -62,5 +64,8 @@ def get_current_user(credentials: HTTPAuthorizationCredentials = Depends(securit
         db.add(user)
         db.commit()
         db.refresh(user)
+    elif user.email_verified != email_verified:
+        user.email_verified = email_verified
+        db.commit()
 
     return user
