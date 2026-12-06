@@ -5,14 +5,16 @@ from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy.orm import Session, joinedload
 
 from database.connection import get_db, engine, Base
-from database.models import HackathonProblem, HackathonSubmission, Problem, TestCase, User, UserSolve
+from database.models import CodingAssessment, HackathonProblem, HackathonSubmission, Problem, TestCase, User, UserSolve
 from schemas.problem import ProblemCreate
 from database.migrate import init_schema
 from routers.ai import router as ai_router
 from routers.hackathons import router as hackathons_router, check_contest_submission, record_contest_submission
+from routers.integrations import router as integrations_router
 from core.serialize import serialize_problem
 from schemas.user import UserCreate, UserLogin, Token, UserResponse, ProfileUpdate
 from core.driver import generate_driver
+from core.assessments import record_problem_score, round_score
 from core.judge import evaluate_against_sandbox, JUDGE_OFFLINE
 from core.ratelimit import rate_limit
 from core.security import get_current_user
@@ -28,6 +30,7 @@ resend.api_key = os.getenv("RESEND_API_KEY", "")
 app = FastAPI(title="PlayLogix Hybrid Engine API")
 app.include_router(ai_router)
 app.include_router(hackathons_router)
+app.include_router(integrations_router)
 
 app.add_middleware(
     CORSMiddleware,
@@ -44,6 +47,7 @@ async def process_candidate_submission(
     user_code: Optional[str] = Form(None),                 
     code_file: Optional[UploadFile] = File(None),
     hackathon_id: Optional[int] = Form(None),
+    assessment_id: Optional[str] = Form(None),
     db: Session = Depends(get_db),
     current_user: User = Depends(rate_limit("evaluate", 30, 60))
 ):
@@ -67,6 +71,18 @@ async def process_candidate_submission(
     problem = db.query(Problem).filter(Problem.problem_key == problem_key).first()
     if not problem or (problem.status == "draft" and current_user.role != "admin"):
         raise HTTPException(status_code=404, detail=f"Challenge key '{problem_key}' not discovered.")
+
+    assessment = None
+    if assessment_id:
+        assessment = db.query(CodingAssessment).filter(CodingAssessment.id == assessment_id).with_for_update().first()
+        if not assessment:
+            raise HTTPException(status_code=404, detail="Assessment not found.")
+        if assessment.status == "completed":
+            raise HTTPException(status_code=409, detail="Assessment is already completed.")
+        if problem.id not in json.loads(assessment.problem_ids):
+            raise HTTPException(status_code=403, detail="This problem is not part of the assessment.")
+        if assessment.candidate_user_id and assessment.candidate_user_id != current_user.id:
+            raise HTTPException(status_code=409, detail="Assessment is linked to another candidate account.")
 
     contest = check_contest_submission(db, hackathon_id, current_user, problem) if hackathon_id is not None else None
 
@@ -107,6 +123,11 @@ async def process_candidate_submission(
         r.pop("is_correct", None)
 
     pass_percentage = (total_passed / len(problem.test_cases)) * 100 if len(problem.test_cases) > 0 else 0
+
+    if assessment is not None:
+        assessment.candidate_user_id = current_user.id
+        record_problem_score(assessment, problem.id, problem.title, round_score(pass_percentage))
+        db.commit()
 
     if contest is not None:
         record_contest_submission(db, contest, current_user, problem, passed=pass_percentage == 100)

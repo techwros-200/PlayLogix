@@ -46,6 +46,33 @@ python generate_lists.py blind75 --publish      # or publish straight away
 
 Each problem is verified in Judge0 first; the script retries on rate limits, stops cleanly if the AI service (or its daily limit) or Judge0 is unavailable, and resumes where it stopped. Review drafts under Admin and publish them.
 
+### Hiring assessment API
+
+PlayLogix exposes a JSON provider API under `/api/integrations/v1`. Set `PLAYLOGIX_API_KEY` to a high-entropy secret and `PLAYLOGIX_APP_URL` to the deployed frontend origin in `backend/.env`. Requests use `Authorization: Bearer <PLAYLOGIX_API_KEY>`.
+
+Create an assessment:
+
+```http
+POST /api/integrations/v1/assessments
+Content-Type: application/json
+Authorization: Bearer <PLAYLOGIX_API_KEY>
+```
+
+```json
+{
+  "candidate_id": "app-8f3c1b2a",
+  "candidate_name": "Ada Lovelace",
+  "difficulty_level": "medium",
+  "dsa_count": 2,
+  "aptitude": true,
+  "callback_url": "https://swift-hyre.example/api/public/coding/playlogix/webhook"
+}
+```
+
+The response contains `provider_assessment_id` and a candidate-facing `assessment_link`. The link is an unguessable bearer token and remains usable until the assessment is completed. Candidates create or use a PlayLogix account to submit coding problems; the first account to submit is bound to that assessment. DSA problems are selected from the published problem bank at the requested difficulty. The optional aptitude section is a five-question multiple-choice quiz. Set `PLAYLOGIX_WEBHOOK_SECRET` to enable callbacks; callback URLs must use HTTPS and resolve to public IP addresses.
+
+Candidates finish explicitly from the assessment page after submitting the aptitude section when included. Coding scores reflect each problem's best recorded test-case percentage; unattempted problems count as zero. Fetch results with `GET /api/integrations/v1/assessments/{provider_assessment_id}/results` and the same bearer key. It returns `status: "pending"` until the candidate finishes. Completed results include a normalized `score`, `dsa_score`, optional `aptitude_score`, and summary/details. On completion, PlayLogix sends that result as JSON with `X-Playlogix-Secret`; transient connection errors, HTTP 429, and HTTP 5xx responses are retried up to three times with short backoff. Redirects are not followed.
+
 ## 🛠️ Technology Stack
 
 - **Frontend:** React, TypeScript, Vite

@@ -20,9 +20,15 @@ GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-2.5-flash")
 
 # Comma-separated list of allowed browser origins, e.g. "https://playlogix.vercel.app".
 CORS_ORIGINS = [o.strip() for o in os.getenv("CORS_ORIGINS", "http://localhost:5173,http://127.0.0.1:5173").split(",") if o.strip()]
+PLAYLOGIX_API_KEY = os.getenv("PLAYLOGIX_API_KEY", "")
+PLAYLOGIX_WEBHOOK_SECRET = os.getenv("PLAYLOGIX_WEBHOOK_SECRET", "")
+PLAYLOGIX_APP_URL = os.getenv("PLAYLOGIX_APP_URL", "http://localhost:5173").strip().rstrip("/")
 
 class AppSettings:
     CORS_ORIGINS: list = CORS_ORIGINS
+    PLAYLOGIX_API_KEY: str = PLAYLOGIX_API_KEY
+    PLAYLOGIX_WEBHOOK_SECRET: str = PLAYLOGIX_WEBHOOK_SECRET
+    PLAYLOGIX_APP_URL: str = PLAYLOGIX_APP_URL
     JUDGE0_AUTH_TOKEN: str = JUDGE0_AUTH_TOKEN
     GEMINI_API_KEY: str = GEMINI_API_KEY
     LLM_PROVIDER: str = LLM_PROVIDER

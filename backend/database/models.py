@@ -58,6 +58,27 @@ class ComplexityAnalysis(Base):
     code_hash = Column(String, primary_key=True)
     result = Column(String, nullable=False)  # JSON string
 
+
+class CodingAssessment(Base):
+    """Assessment sessions created by hiring integrations."""
+    __tablename__ = "coding_assessments"
+
+    id = Column(String, primary_key=True)  # opaque provider assessment ID
+    candidate_id = Column(String, nullable=False, index=True)
+    candidate_name = Column(String, nullable=False)
+    difficulty = Column(String, nullable=False)
+    dsa_count = Column(Integer, nullable=False)
+    aptitude = Column(Boolean, nullable=False, default=False)
+    callback_url = Column(String, nullable=True)
+    problem_ids = Column(String, nullable=False)  # JSON array
+    candidate_user_id = Column(String, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    status = Column(String, nullable=False, default="pending")
+    score = Column(Float, nullable=True)
+    aptitude_score = Column(Float, nullable=True)
+    details = Column(String, nullable=True)  # JSON result details
+    created_at = Column(DateTime, default=utcnow, nullable=False)
+    completed_at = Column(DateTime, nullable=True)
+
 class TestCase(Base):
     __tablename__ = "test_cases"
 

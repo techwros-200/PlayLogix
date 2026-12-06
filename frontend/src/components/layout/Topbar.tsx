@@ -73,19 +73,21 @@ export function Topbar({ loading, onRun, onReset, onSubmit, onPrev, onNext, onOp
       <div className="flex items-center gap-1">
         <IconButton title="Previous" onClick={onPrev} disabled={!onPrev}><ChevronLeft size={15} /></IconButton>
         <IconButton title="Next" onClick={onNext} disabled={!onNext}><ChevronRight size={15} /></IconButton>
-        <button
-          onClick={onOpenProblemList}
-          className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-md border text-[12px] font-medium transition-all border-border-muted text-text-muted hover:border-border-accent hover:text-text-accent"
-          style={{ background: 'var(--bg-input)' }}
-          onMouseEnter={(e) => {
-            e.currentTarget.style.backgroundColor = 'rgba(var(--accent-primary-rgb),0.08)';
-          }}
-          onMouseLeave={(e) => {
-            e.currentTarget.style.backgroundColor = 'var(--bg-input)';
-          }}
-        >
-          <List size={12} /><span className="hidden sm:inline">Problem List</span>
-        </button>
+        {onOpenProblemList && (
+          <button
+            onClick={onOpenProblemList}
+            className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-md border text-[12px] font-medium transition-all border-border-muted text-text-muted hover:border-border-accent hover:text-text-accent"
+            style={{ background: 'var(--bg-input)' }}
+            onMouseEnter={(e) => {
+              e.currentTarget.style.backgroundColor = 'rgba(var(--accent-primary-rgb),0.08)';
+            }}
+            onMouseLeave={(e) => {
+              e.currentTarget.style.backgroundColor = 'var(--bg-input)';
+            }}
+          >
+            <List size={12} /><span className="hidden sm:inline">Problem List</span>
+          </button>
+        )}
         <div className="hidden sm:flex">
           <IconButton title="Random"><Shuffle size={13} /></IconButton>
         </div>

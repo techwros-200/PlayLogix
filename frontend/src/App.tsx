@@ -15,6 +15,7 @@ import { Workspace } from './features/workspace/Workspace';
 import { AdminProblemsPage } from './features/admin/AdminProblemsPage';
 import { AuthPage } from './features/auth/AuthPage';
 import { RequireAuth } from './components/auth/RequireAuth';
+import { AssessmentPage } from './features/assessment/AssessmentPage';
 
 import './App.css';
 
@@ -27,6 +28,7 @@ export default function App() {
           <Routes>
             <Route path="/" element={<LandingPage />} />
             <Route path="/auth" element={<AuthPage />} />
+            <Route path="/assessment/:id" element={<AssessmentPage />} />
 
             <Route element={<RequireAuth><DashboardLayout /></RequireAuth>}>
               <Route path="/dashboard" element={<MainDashboardView />} />
