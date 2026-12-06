@@ -50,6 +50,8 @@ Each problem is verified in Judge0 first; the script retries on rate limits, sto
 
 PlayLogix exposes a JSON provider API under `/api/integrations/v1`. Set `PLAYLOGIX_API_KEY` to a high-entropy secret and `PLAYLOGIX_APP_URL` to the deployed frontend origin in `backend/.env`. Requests use `Authorization: Bearer <PLAYLOGIX_API_KEY>`.
 
+See the [SwiftHyre integration guide](docs/SWIFTHYRE-INTEGRATION.md) for the production base URL, complete request and result schemas, candidate flow, webhook behavior, and error handling.
+
 Create an assessment:
 
 ```http
