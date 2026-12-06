@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
-import { AlertCircle } from 'lucide-react';
+import { AlertCircle, Eye, EyeOff } from 'lucide-react';
 import { AppleButton } from '../../components/ui/AppleButton';
 import { GlassCard } from '../../components/liquid-glass';
 import { supabase } from '../../lib/supabase';
@@ -12,6 +12,7 @@ export const AuthPage: React.FC = () => {
   const navigate = useNavigate();
   const location = useLocation();
   const requestedRedirect = new URLSearchParams(location.search).get('redirect');
+  const isPasswordRecovery = new URLSearchParams(location.search).get('mode') === 'reset-password';
   const safeAssessmentRedirect = requestedRedirect?.startsWith('/assessment/') && !requestedRedirect.startsWith('//')
     ? requestedRedirect
     : null;
@@ -22,6 +23,10 @@ export const AuthPage: React.FC = () => {
   const [isLogin, setIsLogin] = useState(false);
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
+  const [showConfirmPassword, setShowConfirmPassword] = useState(false);
+  const [isResetRequest, setIsResetRequest] = useState(false);
   const [firstName, setFirstName] = useState('');
   const [surname, setSurname] = useState('');
   const [photoFile, setPhotoFile] = useState<File | null>(null);
@@ -78,10 +83,10 @@ export const AuthPage: React.FC = () => {
   };
 
   useEffect(() => {
-    if (isAuthenticated) {
+    if (isAuthenticated && !isPasswordRecovery) {
       navigate(returnTo, { replace: true });
     }
-  }, [isAuthenticated, returnTo, navigate]);
+  }, [isAuthenticated, isPasswordRecovery, returnTo, navigate]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -89,7 +94,20 @@ export const AuthPage: React.FC = () => {
     setLoading(true);
 
     try {
-      if (isLogin) {
+      if (isPasswordRecovery) {
+        if (password !== confirmPassword) throw new Error('Passwords do not match.');
+        const { error: updateError } = await supabase.auth.updateUser({ password });
+        if (updateError) throw updateError;
+        setPassword('');
+        setConfirmPassword('');
+        setSuccessMsg('Your password has been reset. You can now continue to PlayLogix.');
+      } else if (isResetRequest) {
+        const { error: resetError } = await supabase.auth.resetPasswordForEmail(email, {
+          redirectTo: `${window.location.origin}/auth?mode=reset-password&redirect=${encodeURIComponent(returnTo)}`,
+        });
+        if (resetError) throw resetError;
+        setSuccessMsg('If an account exists for that email, a password reset link has been sent.');
+      } else if (isLogin) {
         const { error: signInError } = await supabase.auth.signInWithPassword({
           email,
           password,
@@ -164,7 +182,7 @@ export const AuthPage: React.FC = () => {
             Play<span className="text-orange-400">Logix</span>
           </h1>
           <p className="text-sm text-zinc-400 font-medium">
-            {isLogin ? 'Sign in to the Workspace' : 'Create your Hackathon Account'}
+            {isPasswordRecovery ? 'Choose a new password' : isResetRequest ? 'Reset your password by email' : isLogin ? 'Sign in to the Workspace' : 'Create your Hackathon Account'}
           </p>
         </div>
 
@@ -181,11 +199,14 @@ export const AuthPage: React.FC = () => {
             {successMsg && (
               <div className="bg-emerald-500/10 border border-emerald-500/20 text-emerald-400 text-sm p-3 rounded-xl flex items-start gap-2.5">
                 <AlertCircle className="w-4 h-4 mt-0.5 shrink-0" />
-                <p>{successMsg}</p>
+                <div>
+                  <p>{successMsg}</p>
+                  {isPasswordRecovery && <button type="button" onClick={() => navigate(returnTo, { replace: true })} className="mt-2 font-semibold text-emerald-300 hover:text-emerald-200">Continue to PlayLogix</button>}
+                </div>
               </div>
             )}
 
-            {!isLogin && (
+            {!isLogin && !isResetRequest && !isPasswordRecovery && (
               <>
                 <div className="flex gap-3">
                   <div className="flex flex-col gap-1.5 flex-1">
@@ -224,7 +245,7 @@ export const AuthPage: React.FC = () => {
               </>
             )}
 
-            <div className="flex flex-col gap-1.5">
+            {!isPasswordRecovery && <div className="flex flex-col gap-1.5">
               <label className="text-sm font-medium text-zinc-400 ml-1">Email Address</label>
               <input 
                 type="email" 
@@ -234,19 +255,47 @@ export const AuthPage: React.FC = () => {
                 placeholder="you@example.com"
                 required
               />
-            </div>
+            </div>}
 
-            <div className="flex flex-col gap-1.5">
-              <label className="text-sm font-medium text-zinc-400 ml-1">Password</label>
-              <input 
-                type="password" 
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                className="w-full bg-[#18181b] border border-[#27272a] focus:border-orange-400 focus:ring-1 focus:ring-orange-400 outline-none rounded-xl px-4 py-3 text-white transition-all placeholder:text-zinc-600"
-                placeholder="••••••••"
-                required
-              />
-            </div>
+            {!isResetRequest && <>
+              <div className="flex flex-col gap-1.5">
+                <label htmlFor="auth-password" className="text-sm font-medium text-zinc-400 ml-1">{isPasswordRecovery ? 'New password' : 'Password'}</label>
+                <div className="relative">
+                  <input
+                    id="auth-password"
+                    type={showPassword ? 'text' : 'password'}
+                    autoComplete={isPasswordRecovery || !isLogin ? 'new-password' : 'current-password'}
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    className="w-full bg-[#18181b] border border-[#27272a] focus:border-orange-400 focus:ring-1 focus:ring-orange-400 outline-none rounded-xl px-4 py-3 pr-12 text-white transition-all placeholder:text-zinc-600"
+                    placeholder="••••••••"
+                    required
+                  />
+                  <button type="button" onClick={() => setShowPassword((visible) => !visible)} aria-label={showPassword ? 'Hide password' : 'Show password'} aria-pressed={showPassword} className="absolute inset-y-0 right-0 flex items-center px-4 text-zinc-400 hover:text-white">
+                    {showPassword ? <EyeOff size={18} /> : <Eye size={18} />}
+                  </button>
+                </div>
+              </div>
+
+              {isPasswordRecovery && <div className="flex flex-col gap-1.5">
+                <label htmlFor="auth-confirm-password" className="text-sm font-medium text-zinc-400 ml-1">Confirm new password</label>
+                <div className="relative">
+                  <input
+                    id="auth-confirm-password"
+                    type={showConfirmPassword ? 'text' : 'password'}
+                    autoComplete="new-password"
+                    value={confirmPassword}
+                    onChange={(e) => setConfirmPassword(e.target.value)}
+                    className="w-full bg-[#18181b] border border-[#27272a] focus:border-orange-400 focus:ring-1 focus:ring-orange-400 outline-none rounded-xl px-4 py-3 pr-12 text-white transition-all placeholder:text-zinc-600"
+                    placeholder="••••••••"
+                    required
+                  />
+                  <button type="button" onClick={() => setShowConfirmPassword((visible) => !visible)} aria-label={showConfirmPassword ? 'Hide confirm password' : 'Show confirm password'} aria-pressed={showConfirmPassword} className="absolute inset-y-0 right-0 flex items-center px-4 text-zinc-400 hover:text-white">
+                    {showConfirmPassword ? <EyeOff size={18} /> : <Eye size={18} />}
+                  </button>
+                </div>
+              </div>}
+            </>}
 
             <AppleButton
               type="submit"
@@ -254,22 +303,26 @@ export const AuthPage: React.FC = () => {
               disabled={loading}
               className="mt-2 w-full"
             >
-              {loading ? 'Processing...' : (isLogin ? 'Sign In' : 'Create Account')}
+              {loading ? 'Processing...' : isPasswordRecovery ? 'Update Password' : isResetRequest ? 'Send Reset Link' : isLogin ? 'Sign In' : 'Create Account'}
             </AppleButton>
           </form>
 
-          <div className="mt-6 text-center text-sm text-zinc-500">
-            {isLogin ? "Don't have an account?" : "Already have an account?"}
-            <button 
+          {!isPasswordRecovery && <div className="mt-6 text-center text-sm text-zinc-500">
+            {isResetRequest ? 'Remember your password?' : isLogin ? "Don't have an account?" : 'Already have an account?'}
+            <button
+              type="button"
               onClick={() => {
-                setIsLogin(!isLogin);
+                setIsResetRequest(false);
+                setIsLogin(isResetRequest || !isLogin);
                 setError(null);
+                setSuccessMsg(null);
               }}
               className="ml-2 text-orange-400 hover:text-orange-300 font-semibold transition-colors"
             >
-              {isLogin ? 'Sign up' : 'Log in'}
+              {isResetRequest || !isLogin ? 'Log in' : 'Sign up'}
             </button>
-          </div>
+            {isLogin && !isResetRequest && <button type="button" onClick={() => { setIsResetRequest(true); setError(null); setSuccessMsg(null); }} className="mt-3 block w-full font-semibold text-orange-400 hover:text-orange-300">Forgot password?</button>}
+          </div>}
         </div>
 
       </GlassCard>
