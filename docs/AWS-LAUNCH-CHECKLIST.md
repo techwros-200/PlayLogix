@@ -2,7 +2,7 @@
 
 Goal: run PlayLogix's API and code judge on AWS using only the **$100 free-plan credit**, with no out-of-pocket cost. The website itself stays on Vercel (free).
 
-**The idea:** the server is an event server, not an always-on server. It starts when you start it, runs for **1 hour**, and powers itself off. While it is off it costs only its 30 GB disk (about $2.90 a month).
+**The idea:** the server is an event server, not an always-on server. It starts when you start it, runs for **2 hours**, and powers itself off. While it is off it costs only its 30 GB disk (about $2.90 a month).
 
 ---
 
@@ -15,7 +15,7 @@ Goal: run PlayLogix's API and code judge on AWS using only the **$100 free-plan 
 | Disk, 30 GB gp3 | about $2.90 per month | Billed even when the server is off |
 | Everything else | $0 | No load balancer, no NAT, no snapshots, no Elastic IP |
 
-- One 1-hour session is about **$0.13**.
+- One 2-hour session is about **$0.25**.
 - Your credit ($100) expires on **2027-05-29**. Disk for 6 months is about $17, leaving roughly $83, which is about 650 hours of server time.
 - Prices are from AWS's price list on the day this was written. Check Billing for the real numbers.
 
@@ -70,7 +70,7 @@ All in Sydney, using your `rksp_2027` profile. Nothing is created before you say
    - Supabase URL, key and database string.
    - AI service: type `openai`, then `https://api.groq.com/openai/v1`, your Groq key, and `openai/gpt-oss-120b`.
    - Vercel URL: leave blank for now.
-4. It downloads Judge0 once (about 14 GB), shrinks it to about 3.6 GB, starts everything, and **schedules the 1-hour shutdown**. When it finishes it prints your API address.
+4. It downloads Judge0 once (about 14 GB), shrinks it to about 3.6 GB, starts everything, and **schedules the 2-hour shutdown**. When it finishes it prints your API address.
 5. Open `https://<your-name>.duckdns.org/docs`. You should see the API docs.
 
 ## 6. Connect the website (you, 10 minutes, once)
@@ -95,8 +95,8 @@ All in Sydney, using your `rksp_2027` profile. Nothing is created before you say
    aws ec2 start-instances --instance-ids <instance-id> --profile rksp_2027 --region ap-southeast-2
    ```
 2. **Wait about 2 minutes.** The server updates its DuckDNS address on boot, the containers start by themselves, and HTTPS becomes ready.
-3. **Use the site.** The server powers off **1 hour after it boots**.
-4. **Need longer?** On the server: `sudo shutdown -h +60` (adds another hour from now). To cancel the shutdown: `sudo shutdown -c`.
+3. **Use the site.** The server powers off **2 hours after it boots**.
+4. **Need longer?** On the server: `sudo shutdown -h +120` (adds another two hours from now). To cancel the shutdown: `sudo shutdown -c`.
 5. **Containers did not come up?** On the server:
    ```bash
    cd ~/PlayLogix/deploy && sudo docker compose up -d
@@ -127,4 +127,4 @@ Test with a second real email address before announcing the site.
 | The confirmation email link opens `localhost` | The Supabase **Site URL** is still `http://localhost:3000`, or your Vercel URL is missing from **Redirect URLs** (section 6, step 4). |
 | The site says "Failed to fetch" | `VITE_API_URL` in Vercel is wrong or missing, or `CORS_ORIGINS` on the server lacks your Vercel URL. |
 | SSH is refused | Your home IP changed. Ask me to update the security group, or use EC2 Instance Connect. |
-| The server stopped by itself | That is the 1-hour safety stop. Start it again (section 7). |
+| The server stopped by itself | That is the 2-hour safety stop. Start it again (section 7). |

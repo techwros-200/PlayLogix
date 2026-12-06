@@ -53,7 +53,7 @@ The full step-by-step plan, with costs and the routine for starting and stopping
 - **Disk:** 30 GB gp3 (the first setup briefly holds the 14 GB stock Judge0 image before shrinking it to 3.6 GB).
 - **Security group:** ports 80 and 443 from anywhere, 22 only from your own IP. Nothing else.
 - **No Elastic IP:** one that is not attached to a running server is billed. Use a free DuckDNS name instead; the setup script updates it on every boot.
-- **Credits last longer if the server is not always on.** The setup script installs a timer that powers the VM off 1 hour after each boot (`AUTOSTOP_MINUTES`, 0 disables it). Extend a session with `sudo shutdown -h +60`; cancel with `sudo shutdown -c`.
+- **Credits last longer if the server is not always on.** The setup script installs a timer that powers the VM off 2 hours after each boot (`AUTOSTOP_MINUTES`, 0 disables it). Extend a session with `sudo shutdown -h +120`; cancel with `sudo shutdown -c`.
 
 ### Sharing the slim Judge0 image
 

@@ -13,7 +13,7 @@ A coding-practice and hackathon platform: LeetCode-style problems, a code judge,
 | App code (frontend, backend, judge, AI, hackathons, lists) | Done and tested locally |
 | Code, pushed to the fork's `playlogix-rebrand-and-deploy` branch | Done |
 | API and code judge on AWS (Sydney), with HTTPS | **Live** (see section 11) |
-| 1-hour auto-stop and a monthly budget alert | Set up |
+| 2-hour auto-stop and a monthly budget alert | Set up |
 | Website on Vercel | **Live** (address in `MY-DEPLOYMENT.md`) |
 | API allows the website (CORS) | Done and verified |
 | Supabase Site URL and Redirect URLs | Done and verified (section 12) |
@@ -180,15 +180,15 @@ An x86 Ubuntu 24.04 server in the Sydney region runs the whole Docker stack. Rea
 | Firewall | 80 and 443 open to everyone, 22 only from the owner's IP |
 | Address | A free DuckDNS name, updated at every boot by `duckdns.sh` |
 | HTTPS | Caddy gets a Let's Encrypt certificate automatically |
-| Auto-stop | The server powers off 1 hour after each boot (`playlogix-autostop` service) |
+| Auto-stop | The server powers off 2 hours after each boot (`playlogix-autostop` service) |
 
 ### Routine
 
 1. **Start:** AWS console → EC2 → Instances → Start, or
    `aws ec2 start-instances --instance-ids <instance-id> --profile <profile> --region ap-southeast-2`
 2. **Wait about 2 minutes.** The address updates, containers start by themselves (`restart: always`), and HTTPS becomes ready.
-3. **Use it.** It stops itself an hour after boot.
-4. **Longer session:** on the server `sudo shutdown -h +60`. Cancel the stop: `sudo shutdown -c`. Stop now: `sudo shutdown -h now`.
+3. **Use it.** It stops itself two hours after boot.
+4. **Longer session:** on the server `sudo shutdown -h +120`. Cancel the stop: `sudo shutdown -c`. Stop now: `sudo shutdown -h now`.
 5. **Connect:** `ssh -i ~/.ssh/playlogix-key.pem ubuntu@<current public IP>` (find the IP in the console, or `aws ec2 describe-instances`).
 6. **Containers not up?** `cd ~/PlayLogix/deploy && sudo docker compose up -d`.
 7. **Update the code:** on the server `cd ~/PlayLogix && git pull && cd deploy && sudo docker compose up -d --build`.
@@ -238,7 +238,7 @@ curl -s -o /dev/null -D - --get "$SB/auth/v1/verify" --data-urlencode token=x --
 | Public IPv4 address | about $0.005 per hour while running |
 | 30 GB disk | about $2.90 a month, even while stopped |
 
-- One 1-hour session is about **$0.13**. The free plan gives **$100 of credit** that expires on its end date (see `MY-DEPLOYMENT.md`); about $17 of that is the disk over six months.
+- One 2-hour session is about **$0.25**. The free plan gives **$100 of credit** that expires on its end date (see `MY-DEPLOYMENT.md`); about $17 of that is the disk over six months.
 - A **monthly budget** emails at 50%, 80% and 100% of $15 (and on a forecast over $15), counted **before credits**.
 - **Never** add an Elastic IP, load balancer or NAT gateway for this project: they bill even when the server is off.
 - **Secrets** live in `backend/.env`, `frontend/.env` and `deploy/.env` (all git-ignored) and on the server. Never paste a key into chat or commit it. If a key was shown anywhere, revoke and recreate it.
@@ -261,7 +261,7 @@ curl -s -o /dev/null -D - --get "$SB/auth/v1/verify" --data-urlencode token=x --
 | `https://<name>.duckdns.org` does not load | Wait 2 more minutes; `cat ~/duckdns.log` should say `OK`; `sudo docker compose logs caddy api` |
 | DuckDNS says `KO` | The name is not a subdomain you added (an `@` means your account name, not the subdomain), or the token is wrong |
 | SSH refused | Your home IP changed; update the security group's port-22 rule or use EC2 Instance Connect |
-| The server stopped by itself | The 1-hour safety stop. Start it again |
+| The server stopped by itself | The 2-hour safety stop. Start it again |
 | Confirmation link opens localhost | Supabase Site URL / Redirect URLs not set (section 12) |
 | Saved items or login vanished | Browser storage is per address (`localhost` vs `127.0.0.1`), and some data (bookmarks, submission history) is stored only in the browser, see section 15 |
 | "Problem Not Found" flash | Fixed: problems load once for the whole app with one loader |
@@ -270,7 +270,7 @@ curl -s -o /dev/null -D - --get "$SB/auth/v1/verify" --data-urlencode token=x --
 
 - **Bookmarks, recent problems and submission history are stored only in the browser.** They are lost on a new browser, device or address. Solved status is in the database. Moving them to the database is the next improvement.
 - **Generated problems are Python-only.** The 23 company problems have Python and JavaScript. Most of the original 13 also have C++ and Java; a few have only some of the four.
-- **The 1-hour server** is an event server, not always-on.
+- **The 2-hour server** is an event server, not always-on.
 - **The Judge0 slim image** supports five languages only.
 - **Rate limits are in memory** per backend instance; a multi-instance setup would need a shared store.
 - **Themes and mobile have not been reviewed.** The light themes (Peacock, Sakura, Daylight, Contrast) and the phone layout were not checked after the later changes. One known mismatch: the glossy primary button is orange in every theme. Frost, the default, looks right.

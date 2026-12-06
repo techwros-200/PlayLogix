@@ -10,8 +10,8 @@ REPO_URL="${REPO_URL:-https://github.com/techwros-200/PlayLogix.git}"
 BRANCH="${BRANCH:-playlogix-rebrand-and-deploy}"
 DIR="${DIR:-$HOME/PlayLogix}"
 # Safety net for pay-per-hour clouds with limited credits: the VM powers itself off this many minutes after the
-# setup finishes and after every later boot. 0 disables it. Extend a session with: sudo shutdown -h +60
-AUTOSTOP_MINUTES="${AUTOSTOP_MINUTES:-60}"
+# setup finishes and after every later boot. 0 disables it. Extend a session with: sudo shutdown -h +120
+AUTOSTOP_MINUTES="${AUTOSTOP_MINUTES:-120}"
 
 say() { printf '\n==> %s\n' "$*"; }
 
@@ -67,7 +67,7 @@ After=network-online.target
 [Service]
 Type=oneshot
 RemainAfterExit=yes
-ExecStart=/bin/sh -c 'shutdown -h +$AUTOSTOP_MINUTES "PlayLogix auto-stop. Extend: sudo shutdown -h +60. Cancel: sudo shutdown -c"'
+ExecStart=/bin/sh -c 'shutdown -h +$AUTOSTOP_MINUTES "PlayLogix auto-stop. Extend: sudo shutdown -h +120. Cancel: sudo shutdown -c"'
 
 [Install]
 WantedBy=multi-user.target
@@ -76,7 +76,7 @@ UNIT
   sudo systemctl enable playlogix-autostop.service >/dev/null 2>&1
   # Start it now too, so the first session after setup is protected as well.
   sudo systemctl restart playlogix-autostop.service
-  echo "Shutdown is scheduled for $(date -d "+$AUTOSTOP_MINUTES minutes" '+%H:%M' 2>/dev/null || echo "in $AUTOSTOP_MINUTES minutes"). Extend it with: sudo shutdown -h +60   Cancel it with: sudo shutdown -c"
+  echo "Shutdown is scheduled for $(date -d "+$AUTOSTOP_MINUTES minutes" '+%H:%M' 2>/dev/null || echo "in $AUTOSTOP_MINUTES minutes"). Extend it with: sudo shutdown -h +120   Cancel it with: sudo shutdown -c"
 }
 
 main() {
