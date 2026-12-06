@@ -62,12 +62,25 @@ Request:
 | `candidate_id` | string | Yes | 1–200 characters; SwiftHyre ID echoed in results |
 | `candidate_name` | string | Yes | 1–200 characters |
 | `candidate_email` | string | Yes | Verified PlayLogix account email used to bind this invitation |
-| `difficulty_level` | string | Yes | `medium` or `hard` (lowercase) |
+| `difficulty_level` | string | Yes | `easy`, `medium`, or `hard` (lowercase) |
 | `dsa_count` | integer | No | 1–10; defaults to `2` |
 | `aptitude` | boolean | Yes | Adds the five-question aptitude section when `true` |
 | `callback_url` | string | No | Public HTTPS URL; requires webhook configuration |
 
 PlayLogix randomly selects the requested number of published problems at that difficulty. If there are not enough, the request fails with `422`.
+
+To request easy coding questions, use `"difficulty_level": "easy"`:
+
+```json
+{
+  "candidate_id": "app-8f3c1b2a",
+  "candidate_name": "Ada Lovelace",
+  "candidate_email": "ada@example.com",
+  "difficulty_level": "easy",
+  "dsa_count": 2,
+  "aptitude": true
+}
+```
 
 Response (`200`):
 
@@ -106,7 +119,7 @@ Set `PLAYLOGIX_BASE_URL` to the production base URL above. Keep the API key in a
 
 SwiftHyre sends the returned `assessment_link` to the candidate. The candidate registers or signs in with the invited, email-verified address, confirms the assessment guidelines, and starts in full-screen mode. PlayLogix checks the account email against the required `candidate_email` and binds that account to the attempt.
 
-The assessment runs in its own full-screen page with no dashboard or workspace navigation. It presents one assigned coding question at a time, with a server-enforced **30-minute limit per question**. If aptitude is included, the five questions share **one 5-minute total limit** and use a single-question view with navigation and answered-state indicators. Expired questions are skipped; expired aptitude is scored zero. The attempt completes automatically after the last section.
+The assessment runs in its own full-screen page with no dashboard or workspace navigation. It presents one assigned easy, medium, or hard coding question at a time, with a server-enforced **30-minute limit per question**. If aptitude is included, the five questions share **one 5-minute total limit** and use a single-question view with navigation and answered-state indicators. Expired questions are skipped; expired aptitude is scored zero. The attempt completes automatically after the last section.
 
 Copy and paste are allowed in the code editor. During coding, **Run** evaluates and displays up to the first three sample test cases; **Submit** evaluates the full test suite and records the score without showing test results to the candidate. The finished screen does not show scores or results; recruiters can retrieve them through the results endpoint. Refreshing, switching tabs, or leaving full-screen is recorded and warns the candidate. The fifth detected violation cancels the attempt and the candidate is told to contact the assessment administrator. Browsers cannot reliably prevent operating-system app switching, external devices, or modified clients; these controls detect common interruptions but do not provide high-stakes remote proctoring.
 

@@ -32,7 +32,7 @@ class CreateAssessment(BaseModel):
     candidate_id: str = Field(min_length=1, max_length=200, strip_whitespace=True)
     candidate_name: str = Field(min_length=1, max_length=200, strip_whitespace=True)
     candidate_email: str = Field(min_length=3, max_length=320, strip_whitespace=True)
-    difficulty_level: Literal["medium", "hard"]
+    difficulty_level: Literal["easy", "medium", "hard"]
     dsa_count: int = Field(default=2, ge=1, le=10)
     aptitude: bool
     callback_url: Optional[AnyHttpUrl] = None
