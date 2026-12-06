@@ -125,7 +125,6 @@ def _assessment_session(db: Session, assessment: CodingAssessment, candidate: Us
         "aptitude_completed": assessment.aptitude_score is not None,
         "integrity_violation_count": assessment.integrity_violation_count,
         "max_integrity_violations": MAX_INTEGRITY_VIOLATIONS,
-        "score": round(assessment.score) if assessment.score is not None else None,
     }
 
 
@@ -513,7 +512,7 @@ def submit_candidate_aptitude(
     db.commit()
     session = _assessment_session(db, assessment, candidate)
     _queue_completion_webhook(background_tasks, assessment, was_completed)
-    return {"aptitude_score": score, **session}
+    return session
 
 
 @router.post("/assessment-links/{assessment_id}/complete")

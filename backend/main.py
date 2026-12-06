@@ -133,13 +133,29 @@ async def process_candidate_submission(
                 "is_correct": False
             }
 
-    with ThreadPoolExecutor(max_workers=min(4, len(problem.test_cases))) as executor:
-        report_matrix = list(executor.map(eval_case, problem.test_cases))
+    cases_to_evaluate = (
+        problem.test_cases[:3]
+        if assessment is not None and evaluation_type == "run"
+        else problem.test_cases
+    )
+    with ThreadPoolExecutor(max_workers=min(4, len(cases_to_evaluate))) as executor:
+        report_matrix = list(executor.map(eval_case, cases_to_evaluate))
 
     if report_matrix and all(r.get("status") == JUDGE_OFFLINE for r in report_matrix):
         raise HTTPException(status_code=503, detail="The code judge is offline. Try again later.")
 
     total_passed = sum(1 for r in report_matrix if r.get("is_correct"))
+    if assessment is not None:
+        assessment_test_results = [
+            {
+                "input": result.get("inputs"),
+                "expected": result.get("expected"),
+                "actual": result.get("observed"),
+                "status": result.get("status"),
+                "passed": bool(result.get("is_correct")),
+            }
+            for result in report_matrix
+        ]
     for r in report_matrix:
         r.pop("is_correct", None)
 
@@ -165,8 +181,8 @@ async def process_candidate_submission(
     if assessment is not None:
         return {
             "problem_title": problem.title,
-            "pass_percentage": pass_percentage,
             "submission_type": evaluation_type,
+            **({"test_results": assessment_test_results} if evaluation_type == "run" else {}),
         }
 
     return {

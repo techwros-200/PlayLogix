@@ -41,7 +41,14 @@ interface AssessmentSession {
   aptitude_completed: boolean;
   integrity_violation_count: number;
   max_integrity_violations: number;
-  score: number | null;
+}
+
+interface AssessmentTestResult {
+  input: unknown;
+  expected?: string;
+  actual?: string | null;
+  status?: string;
+  passed: boolean;
 }
 
 type ViolationType = 'page_refresh' | 'tab_hidden' | 'fullscreen_exit';
@@ -85,8 +92,9 @@ export function AssessmentPage() {
       return stored ? JSON.parse(stored) as number[] : Array(aptitudeQuestions.length).fill(-1);
     } catch { return Array(aptitudeQuestions.length).fill(-1); }
   });
+  const [aptitudeQuestionIndex, setAptitudeQuestionIndex] = useState(0);
   const [evaluating, setEvaluating] = useState(false);
-  const [lastResult, setLastResult] = useState<{ pass_percentage: number; submission_type: 'run' | 'submit' } | null>(null);
+  const [lastResult, setLastResult] = useState<AssessmentTestResult[] | null>(null);
   const [submitted, setSubmitted] = useState(false);
   const [submittingAptitude, setSubmittingAptitude] = useState(false);
   const [now, setNow] = useState(Date.now());
@@ -197,25 +205,6 @@ export function AssessmentPage() {
   }, [session?.status]);
 
   useEffect(() => {
-    const preventClipboard = (event: Event) => { event.preventDefault(); event.stopPropagation(); };
-    const preventClipboardShortcuts = (event: KeyboardEvent) => {
-      if ((event.ctrlKey || event.metaKey) && ['c', 'x', 'v'].includes(event.key.toLowerCase())) preventClipboard(event);
-    };
-    document.addEventListener('copy', preventClipboard, true);
-    document.addEventListener('cut', preventClipboard, true);
-    document.addEventListener('paste', preventClipboard, true);
-    document.addEventListener('contextmenu', preventClipboard, true);
-    document.addEventListener('keydown', preventClipboardShortcuts, true);
-    return () => {
-      document.removeEventListener('copy', preventClipboard, true);
-      document.removeEventListener('cut', preventClipboard, true);
-      document.removeEventListener('paste', preventClipboard, true);
-      document.removeEventListener('contextmenu', preventClipboard, true);
-      document.removeEventListener('keydown', preventClipboardShortcuts, true);
-    };
-  }, []);
-
-  useEffect(() => {
     if (session?.status !== 'in_progress') return;
     const interval = window.setInterval(() => {
       const currentTime = Date.now();
@@ -299,13 +288,16 @@ export function AssessmentPage() {
       const response = await fetch(`${API_BASE}/api/evaluate`, {
         method: 'POST', headers: await authHeaders(), body: form,
       });
-      const body = await response.json() as { detail?: string; problem_title?: string; pass_percentage?: number; submission_type?: 'run' | 'submit' };
+      const body = await response.json() as { detail?: string; test_results?: AssessmentTestResult[] };
       if (!response.ok) {
         if (response.status === 409) await loadSession();
         throw new Error(body.detail ?? 'Code evaluation failed.');
       }
-      setLastResult({ pass_percentage: body.pass_percentage ?? 0, submission_type: submissionType });
-      if (submissionType === 'submit') setSubmitted(true);
+      if (submissionType === 'run') setLastResult(body.test_results ?? []);
+      else {
+        setLastResult(null);
+        setSubmitted(true);
+      }
     } catch (evaluationError) {
       setError(evaluationError instanceof Error ? evaluationError.message : 'Code evaluation failed.');
     } finally {
@@ -386,16 +378,17 @@ export function AssessmentPage() {
     return <AssessmentMessage title="Assessment cancelled" message={`This attempt reached ${session.max_integrity_violations} integrity violations. Contact your assessment administrator.`} icon="warning" />;
   }
   if (session.status === 'completed') {
-    return <AssessmentMessage title="Assessment finished" message="Your assessment is finished. You can close this tab now." score={session.score} />;
+    return <AssessmentMessage title="Assessment finished" message="Your assessment is finished. You can close this tab now." />;
   }
 
   const remaining = session.deadline_at
     ? Math.max(0, Math.ceil((new Date(session.deadline_at).getTime() - now) / 1000))
     : null;
   const activeQuestion = session.question;
+  const answeredAptitudeCount = answers.filter((answer) => answer >= 0).length;
 
   return (
-    <main className="min-h-screen h-screen overflow-hidden bg-[#090a10] text-white select-none" onCopy={(event) => event.preventDefault()} onCut={(event) => event.preventDefault()} onPaste={(event) => event.preventDefault()} onContextMenu={(event) => event.preventDefault()}>
+    <main className="min-h-screen h-screen overflow-hidden bg-[#090a10] text-white">
       <header className="h-16 border-b border-white/10 bg-[#11131b] px-5 flex items-center justify-between gap-4">
         <div className="min-w-0"><p className="text-[11px] uppercase tracking-[0.2em] text-violet-300">PlayLogix · Assessment session</p><p className="truncate text-sm text-white/65">{session.candidate_name} · {session.candidate_email}</p></div>
         <div className="flex shrink-0 items-center gap-4">
@@ -419,6 +412,7 @@ export function AssessmentPage() {
                 <h2 id="assessment-do-title" className="font-semibold text-emerald-300">What to do</h2>
                 <ul className="mt-2 list-disc space-y-2 pl-5 text-white/80">
                   <li>Work independently and answer using the editor and controls on this page.</li>
+                  <li>Copy and paste are allowed in the code editor.</li>
                   <li>Manage your time: each coding question gets 30 minutes; all five aptitude questions share 5 minutes.</li>
                   <li>Stay in this tab and keep full-screen on until you submit or finish.</li>
                   <li>If a technical problem occurs, contact your assessment administrator.</li>
@@ -428,7 +422,7 @@ export function AssessmentPage() {
                 <h2 id="assessment-dont-title" className="font-semibold text-rose-300">What not to do</h2>
                 <ul className="mt-2 list-disc space-y-2 pl-5 text-white/80">
                   <li>Do not use AI assistants, search engines, outside websites, other people, or another device for answers.</li>
-                  <li>Do not copy, cut, paste, refresh, switch tabs, or exit full-screen during the attempt.</li>
+                  <li>Do not refresh, switch tabs, or exit full-screen during the attempt.</li>
                   <li>Each refresh, tab switch, or full-screen exit is recorded and warned. The fifth violation cancels the attempt.</li>
                 </ul>
               </section>
@@ -462,14 +456,25 @@ export function AssessmentPage() {
             <div className="mt-5 whitespace-pre-wrap text-sm leading-7 text-white/75">{activeQuestion.description}</div>
             {activeQuestion.examples.length > 0 && <div className="mt-6 space-y-3"><h2 className="text-sm font-semibold text-white">Examples</h2>{activeQuestion.examples.map((example, index) => <div key={index} className="rounded-lg border border-white/10 bg-white/[0.03] p-4 font-mono text-xs leading-6"><div><span className="text-white/45">Input: </span>{example.input ?? ''}</div><div><span className="text-white/45">Output: </span>{example.output ?? ''}</div></div>)}</div>}
             {activeQuestion.constraints.length > 0 && <div className="mt-6"><h2 className="text-sm font-semibold">Constraints</h2><ul className="mt-2 list-disc space-y-1 pl-5 text-xs text-white/65">{activeQuestion.constraints.map((constraint, index) => <li key={index}>{constraint}</li>)}</ul></div>}
-            {lastResult && <div role="status" className="mt-6 rounded-lg border border-white/10 bg-white/[0.04] p-4 text-sm"><p className="font-semibold">{lastResult.submission_type === 'submit' ? 'Submission recorded' : 'Run complete'} · {Math.round(lastResult.pass_percentage)}%</p><p className="mt-1 text-xs text-white/55">Hidden test details are not displayed during an assessment.</p></div>}
+            {lastResult && <div role="status" aria-live="polite" className="mt-6 rounded-lg border border-white/10 bg-white/[0.04] p-4 text-sm">
+              <h2 className="font-semibold">Run results · sample tests</h2>
+              <p className="mt-1 text-xs text-white/55">Runs check up to three sample cases. Submit your solution when you are ready.</p>
+              {lastResult.length === 0 ? <p className="mt-3 text-white/65">No sample test results are available.</p> : <ol className="mt-3 space-y-3">{lastResult.map((result, index) => <li key={index} className="rounded-lg border border-white/10 bg-black/20 p-3">
+                <p className={`font-medium ${result.passed ? 'text-emerald-300' : 'text-rose-300'}`}>Test {index + 1}: {result.passed ? 'Passed' : 'Failed'}</p>
+                <dl className="mt-2 grid gap-2 text-xs sm:grid-cols-3">
+                  <div className="min-w-0"><dt className="text-white/45">Input</dt><dd className="mt-1 break-all font-mono text-white/80">{JSON.stringify(result.input)}</dd></div>
+                  <div className="min-w-0"><dt className="text-white/45">Expected</dt><dd className="mt-1 break-all font-mono text-white/80">{result.expected ?? '—'}</dd></div>
+                  <div className="min-w-0"><dt className="text-white/45">Your output</dt><dd className="mt-1 break-all font-mono text-white/80">{result.actual ?? result.status ?? 'No output'}</dd></div>
+                </dl>
+              </li>)}</ol>}
+            </div>}
           </article>
 
           <div className="flex min-h-0 flex-col bg-[#0d0f16]">
             <div className="flex h-12 shrink-0 items-center justify-between border-b border-white/10 px-4"><span className="text-xs font-medium text-white/60">Solution editor</span><label className="sr-only" htmlFor="assessment-language">Programming language</label><select id="assessment-language" value={language} onChange={(event) => updateLanguage(event.target.value)} className="rounded-md border border-white/10 bg-[#181a24] px-3 py-1.5 text-xs text-white">{Object.keys(activeQuestion.starter_code).map((availableLanguage) => <option value={availableLanguage} key={availableLanguage}>{languageNames[availableLanguage] ?? availableLanguage}</option>)}</select></div>
-            <div className="min-h-0 flex-1"><Editor height="100%" language={language === 'python3' ? 'python' : language === 'cpp' ? 'cpp' : language} value={code} onChange={(value) => updateCode(value ?? '')} theme="vs-dark" options={{ minimap: { enabled: false }, automaticLayout: true, fontSize: 14, contextmenu: false, readOnly: false, scrollBeyondLastLine: false, tabSize: 4, wordWrap: 'on', padding: { top: 14 } }} /></div>
+            <div className="min-h-0 flex-1"><Editor height="100%" language={language === 'python3' ? 'python' : language === 'cpp' ? 'cpp' : language} value={code} onChange={(value) => updateCode(value ?? '')} theme="vs-dark" options={{ minimap: { enabled: false }, automaticLayout: true, fontSize: 14, contextmenu: true, readOnly: false, scrollBeyondLastLine: false, tabSize: 4, wordWrap: 'on', padding: { top: 14 } }} /></div>
             <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-t border-white/10 px-4 py-3">
-              <p className="text-xs text-white/45">Ctrl/Cmd+C, X, and V are disabled.</p>
+              <p className="text-xs text-white/45">Copy and paste are available in the editor. Run checks sample cases before submitting.</p>
               <div className="flex gap-2"><button onClick={() => void evaluateCode('run')} disabled={evaluating} className="rounded-lg border border-white/15 px-4 py-2 text-sm font-medium hover:bg-white/5 disabled:opacity-50">{evaluating ? 'Running…' : 'Run'}</button><button onClick={() => void evaluateCode('submit')} disabled={evaluating} className="rounded-lg bg-emerald-600 px-4 py-2 text-sm font-semibold hover:bg-emerald-500 disabled:opacity-50">{evaluating ? 'Submitting…' : submitted ? 'Submit again' : 'Submit'}</button><button onClick={() => void advanceQuestion()} disabled={evaluating} className="rounded-lg bg-violet-600 px-4 py-2 text-sm font-semibold hover:bg-violet-500 disabled:opacity-50">{session.current_problem_index + 1 === session.question_count && !session.aptitude ? 'Finish' : 'Next'}</button></div>
             </div>
           </div>
@@ -479,11 +484,37 @@ export function AssessmentPage() {
       {session.status === 'in_progress' && session.current_section === 'aptitude' && (
         <section className="h-[calc(100vh-4rem)] overflow-y-auto px-5 py-6">
           <div className="mx-auto max-w-3xl">
-            <p className="text-xs font-semibold uppercase tracking-widest text-violet-300">Aptitude section · 5 minutes total</p>
-            <h1 className="mt-2 text-2xl font-bold">Answer all five questions</h1>
-            <p className="mt-1 text-sm text-white/60">The timer is shared across the entire section. You can spend the time as you choose.</p>
-            <div className="mt-6 space-y-4">{aptitudeQuestions.map((question, questionIndex) => <fieldset key={question.prompt} className="rounded-xl border border-white/10 bg-[#11131b] p-5"><legend className="px-2 text-sm font-semibold">{questionIndex + 1}. {question.prompt}</legend><div className="mt-3 grid gap-2 sm:grid-cols-2">{question.options.map((option, optionIndex) => <label key={option} className={`flex cursor-pointer items-center gap-3 rounded-lg border px-3 py-3 text-sm ${answers[questionIndex] === optionIndex ? 'border-violet-400 bg-violet-500/10' : 'border-white/10 bg-white/[0.02]'}`}><input type="radio" name={`aptitude-${questionIndex}`} checked={answers[questionIndex] === optionIndex} onChange={() => updateAnswer(questionIndex, optionIndex)} />{option}</label>)}</div></fieldset>)}</div>
-            <button onClick={() => void submitAptitude()} disabled={submittingAptitude || answers.some((answer) => answer < 0)} className="mt-6 w-full rounded-xl bg-violet-600 px-5 py-3 font-semibold hover:bg-violet-500 disabled:opacity-50">{submittingAptitude ? 'Submitting…' : 'Submit aptitude answers and finish'}</button>
+            <div className="flex flex-wrap items-end justify-between gap-3">
+              <div>
+                <p className="text-xs font-semibold uppercase tracking-widest text-violet-300">Aptitude section</p>
+                <h1 className="mt-2 text-2xl font-bold">Five questions · five minutes total</h1>
+                <p className="mt-1 text-sm text-white/60">Move between questions freely. The timer is shared across the section.</p>
+              </div>
+              <p className="rounded-lg border border-white/10 bg-white/[0.04] px-3 py-2 text-sm"><span className="font-semibold text-white">{answeredAptitudeCount}/5</span><span className="text-white/55"> answered</span></p>
+            </div>
+
+            <nav aria-label="Aptitude question navigation" className="mt-6 grid grid-cols-5 gap-2">
+              {aptitudeQuestions.map((question, questionIndex) => <button key={question.prompt} type="button" onClick={() => setAptitudeQuestionIndex(questionIndex)} aria-current={aptitudeQuestionIndex === questionIndex ? 'step' : undefined} aria-label={`Question ${questionIndex + 1}${answers[questionIndex] >= 0 ? ', answered' : ', unanswered'}`} className={`rounded-lg border px-2 py-2.5 text-sm font-semibold transition ${aptitudeQuestionIndex === questionIndex ? 'border-violet-400 bg-violet-500/15 text-white' : answers[questionIndex] >= 0 ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-200' : 'border-white/10 bg-[#11131b] text-white/60 hover:bg-white/[0.06]'}`}>
+                {questionIndex + 1}<span className="ml-1 hidden sm:inline">{answers[questionIndex] >= 0 ? '✓' : ''}</span>
+              </button>)}
+            </nav>
+
+            <fieldset className="mt-4 rounded-2xl border border-white/10 bg-[#11131b] p-5 sm:p-7">
+              <legend className="sr-only">Question {aptitudeQuestionIndex + 1}</legend>
+              <p className="text-xs font-semibold uppercase tracking-widest text-violet-300">Question {aptitudeQuestionIndex + 1} of 5</p>
+              <h2 className="mt-3 text-lg font-semibold leading-7">{aptitudeQuestions[aptitudeQuestionIndex].prompt}</h2>
+              <div className="mt-5 grid gap-3 sm:grid-cols-2">
+                {aptitudeQuestions[aptitudeQuestionIndex].options.map((option, optionIndex) => <label key={option} className={`flex min-h-12 cursor-pointer items-center gap-3 rounded-xl border px-4 py-3 text-sm transition ${answers[aptitudeQuestionIndex] === optionIndex ? 'border-violet-400 bg-violet-500/10 text-white' : 'border-white/10 bg-white/[0.02] text-white/75 hover:bg-white/[0.05]'}`}>
+                  <input type="radio" name={`aptitude-${aptitudeQuestionIndex}`} checked={answers[aptitudeQuestionIndex] === optionIndex} onChange={() => updateAnswer(aptitudeQuestionIndex, optionIndex)} className="h-4 w-4 accent-violet-500" />{option}
+                </label>)}
+              </div>
+            </fieldset>
+
+            <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
+              <button type="button" onClick={() => setAptitudeQuestionIndex((index) => Math.max(0, index - 1))} disabled={aptitudeQuestionIndex === 0} className="rounded-lg border border-white/15 px-4 py-2.5 text-sm font-medium hover:bg-white/5 disabled:cursor-not-allowed disabled:opacity-40">Previous</button>
+              {aptitudeQuestionIndex < aptitudeQuestions.length - 1 ? <button type="button" onClick={() => setAptitudeQuestionIndex((index) => Math.min(aptitudeQuestions.length - 1, index + 1))} className="rounded-lg bg-violet-600 px-5 py-2.5 text-sm font-semibold hover:bg-violet-500">Next question</button> : <button onClick={() => void submitAptitude()} disabled={submittingAptitude || answeredAptitudeCount !== aptitudeQuestions.length} className="rounded-lg bg-violet-600 px-5 py-2.5 text-sm font-semibold hover:bg-violet-500 disabled:cursor-not-allowed disabled:opacity-50">{submittingAptitude ? 'Submitting…' : 'Submit answers and finish'}</button>}
+            </div>
+            {aptitudeQuestionIndex === aptitudeQuestions.length - 1 && answeredAptitudeCount !== aptitudeQuestions.length && <p role="status" className="mt-3 text-right text-xs text-amber-200">Answer all five questions to finish.</p>}
           </div>
         </section>
       )}
@@ -491,6 +522,6 @@ export function AssessmentPage() {
   );
 }
 
-function AssessmentMessage({ title, message, icon, score }: { title: string; message: string; icon?: 'warning'; score?: number | null }) {
-  return <main className="flex min-h-screen items-center justify-center bg-[#090a10] px-5 text-white"><section className="max-w-lg rounded-2xl border border-white/10 bg-[#11131b] p-8 text-center shadow-2xl">{icon === 'warning' ? <AlertTriangle className="mx-auto h-10 w-10 text-amber-300" /> : <CheckCircle2 className="mx-auto h-10 w-10 text-emerald-300" />}<h1 className="mt-4 text-2xl font-bold">{title}</h1><p className="mt-3 text-sm leading-6 text-white/70">{message}</p>{score !== undefined && score !== null && <p className="mt-4 text-lg font-semibold">Score: {score}/100</p>}</section></main>;
+function AssessmentMessage({ title, message, icon }: { title: string; message: string; icon?: 'warning' }) {
+  return <main className="flex min-h-screen items-center justify-center bg-[#090a10] px-5 text-white"><section className="max-w-lg rounded-2xl border border-white/10 bg-[#11131b] p-8 text-center shadow-2xl">{icon === 'warning' ? <AlertTriangle className="mx-auto h-10 w-10 text-amber-300" /> : <CheckCircle2 className="mx-auto h-10 w-10 text-emerald-300" />}<h1 className="mt-4 text-2xl font-bold">{title}</h1><p className="mt-3 text-sm leading-6 text-white/70">{message}</p></section></main>;
 }
