@@ -1,7 +1,9 @@
-import hmac
+import hashlib
 import json
 import secrets
+from datetime import datetime, timezone
 from typing import List, Literal, Optional
+from uuid import uuid4
 
 from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException, status
 from pydantic import AnyHttpUrl, BaseModel, Field
@@ -9,12 +11,13 @@ from sqlalchemy.orm import Session
 
 from config.settings import settings
 from database.connection import get_db
-from database.models import CodingAssessment, Problem, User
+from database.models import CodingAssessment, IntegrationToken, Problem, User, utcnow
 from core.assessments import complete_assessment, record_aptitude_score
 from core.security import get_current_user
 from core.webhooks import deliver_result_webhook, result_payload, validate_public_webhook_url
 
 router = APIRouter(prefix="/api/integrations/v1", tags=["integrations"])
+admin_router = APIRouter(prefix="/api/admin/integration-tokens", tags=["admin integrations"])
 
 
 class CreateAssessment(BaseModel):
@@ -30,16 +33,153 @@ class AptitudeSubmission(BaseModel):
     answers: List[int] = Field(min_items=5, max_items=5)
 
 
+class CreateIntegrationToken(BaseModel):
+    name: str = Field(min_length=1, max_length=120, strip_whitespace=True)
+    request_limit: int = Field(ge=1, le=1_000_000_000)
+    expires_at: datetime
+
+
+class UpdateIntegrationToken(BaseModel):
+    request_limit: Optional[int] = Field(default=None, ge=1, le=1_000_000_000)
+    expires_at: Optional[datetime] = None
+
+
 APTITUDE_ANSWER_KEY = [2, 2, 0, 1, 2]
 
 
-def require_playlogix_key(authorization: Optional[str] = Header(default=None)) -> None:
-    configured_key = settings.PLAYLOGIX_API_KEY
-    if not configured_key:
-        raise HTTPException(status_code=503, detail="PlayLogix integration is not configured.")
+def require_playlogix_key(
+    authorization: Optional[str] = Header(default=None),
+    db: Session = Depends(get_db),
+) -> None:
     scheme, _, supplied_key = (authorization or "").partition(" ")
-    if scheme.lower() != "bearer" or not hmac.compare_digest(supplied_key, configured_key):
+    if scheme.lower() != "bearer" or not supplied_key:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid API credentials.")
+
+    key_hash = hashlib.sha256(supplied_key.encode()).hexdigest()
+    token = db.query(IntegrationToken).filter(IntegrationToken.key_hash == key_hash).first()
+    now = utcnow()
+    if not token or token.revoked_at is not None or token.expires_at <= now:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid or expired API credentials.")
+
+    # The conditional update is the quota gate: concurrent requests cannot spend the same last request.
+    updated = (
+        db.query(IntegrationToken)
+        .filter(
+            IntegrationToken.id == token.id,
+            IntegrationToken.revoked_at.is_(None),
+            IntegrationToken.expires_at > now,
+            IntegrationToken.request_count < IntegrationToken.request_limit,
+        )
+        .update({
+            IntegrationToken.request_count: IntegrationToken.request_count + 1,
+            IntegrationToken.last_used_at: now,
+        }, synchronize_session=False)
+    )
+    if not updated:
+        db.expire_all()
+        token = db.query(IntegrationToken).filter(IntegrationToken.id == token.id).first()
+        if token and token.revoked_at is None and token.expires_at > now and token.request_count >= token.request_limit:
+            raise HTTPException(status_code=429, detail="API token request limit has been reached.")
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid or expired API credentials.")
+    db.commit()
+
+
+def _require_admin(user: User = Depends(get_current_user)) -> User:
+    if user.role != "admin":
+        raise HTTPException(status_code=403, detail="Admin access required.")
+    return user
+
+
+def _admin_token(token: IntegrationToken) -> dict:
+    return {
+        "id": token.id,
+        "name": token.name,
+        "key_prefix": token.key_prefix,
+        "created_by": token.created_by,
+        "created_at": token.created_at.isoformat() + "Z",
+        "expires_at": token.expires_at.isoformat() + "Z",
+        "revoked_at": token.revoked_at.isoformat() + "Z" if token.revoked_at else None,
+        "request_limit": token.request_limit,
+        "request_count": token.request_count,
+        "last_used_at": token.last_used_at.isoformat() + "Z" if token.last_used_at else None,
+    }
+
+
+def _parse_expiry(value: datetime) -> datetime:
+    if value.tzinfo is None:
+        raise HTTPException(status_code=422, detail="expires_at must include a timezone.")
+    expiry = value.astimezone(timezone.utc).replace(tzinfo=None)
+    if expiry <= utcnow():
+        raise HTTPException(status_code=422, detail="expires_at must be in the future.")
+    return expiry
+
+
+@admin_router.get("")
+def list_integration_tokens(db: Session = Depends(get_db), _: User = Depends(_require_admin)):
+    tokens = db.query(IntegrationToken).order_by(IntegrationToken.created_at.desc()).all()
+    return [_admin_token(token) for token in tokens]
+
+
+@admin_router.post("", status_code=201)
+def create_integration_token(
+    request: CreateIntegrationToken,
+    db: Session = Depends(get_db),
+    admin: User = Depends(_require_admin),
+):
+    secret = "plx_live_" + secrets.token_urlsafe(32)
+    now = utcnow()
+    token = IntegrationToken(
+        id=str(uuid4()),
+        name=request.name,
+        key_hash=hashlib.sha256(secret.encode()).hexdigest(),
+        key_prefix=secret[:16],
+        created_by=admin.email,
+        created_at=now,
+        expires_at=_parse_expiry(request.expires_at),
+        request_limit=request.request_limit,
+        request_count=0,
+    )
+    db.add(token)
+    db.commit()
+    return {**_admin_token(token), "token": secret}
+
+
+@admin_router.patch("/{token_id}")
+def update_integration_token(
+    token_id: str,
+    request: UpdateIntegrationToken,
+    db: Session = Depends(get_db),
+    _: User = Depends(_require_admin),
+):
+    token = db.query(IntegrationToken).filter(IntegrationToken.id == token_id).first()
+    if not token:
+        raise HTTPException(status_code=404, detail="API token not found.")
+    updates = request.dict(exclude_unset=True)
+    if not updates:
+        raise HTTPException(status_code=422, detail="Provide a request_limit or expires_at to update.")
+    if "request_limit" in updates:
+        token.request_limit = updates["request_limit"]
+    if "expires_at" in updates:
+        if updates["expires_at"] is None:
+            raise HTTPException(status_code=422, detail="expires_at cannot be cleared.")
+        token.expires_at = _parse_expiry(updates["expires_at"])
+    db.commit()
+    return _admin_token(token)
+
+
+@admin_router.post("/{token_id}/revoke")
+def revoke_integration_token(
+    token_id: str,
+    db: Session = Depends(get_db),
+    _: User = Depends(_require_admin),
+):
+    token = db.query(IntegrationToken).filter(IntegrationToken.id == token_id).first()
+    if not token:
+        raise HTTPException(status_code=404, detail="API token not found.")
+    if token.revoked_at is None:
+        token.revoked_at = utcnow()
+        db.commit()
+    return _admin_token(token)
 
 
 @router.post("/assessments", dependencies=[Depends(require_playlogix_key)])

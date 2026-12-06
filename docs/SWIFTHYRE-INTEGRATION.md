@@ -9,19 +9,31 @@ This guide describes the live PlayLogix provider API for SwiftHyre integrations.
 | Production | `https://playlogix-rohit.duckdns.org/api/integrations/v1` | Live |
 | Sandbox / staging | — | Not provisioned |
 
-Candidate assessment links use `https://play-logix.vercel.app`. The API key is provisioned out of band; request it from the PlayLogix integration owner. Do not put it in browser code, source control, or logs.
+Candidate assessment links use `https://play-logix.vercel.app`. Each partner receives a separate API key from a PlayLogix administrator. Do not put keys in browser code, source control, or logs.
 
 ## Authentication and format
 
 SwiftHyre server-to-server requests use the PlayLogix API key:
 
 ```http
-Authorization: Bearer <PLAYLOGIX_API_KEY>
+Authorization: Bearer <PARTNER_API_KEY>
 Accept: application/json
 Content-Type: application/json
 ```
 
 Create and result-pull endpoints require this key. Candidate-link endpoints use the opaque assessment ID as a bearer link; the completion endpoint additionally requires the candidate's PlayLogix/Supabase access token. The SwiftHyre API key is not a candidate token.
+
+Partners use this documented PlayLogix API to create assessments and fetch results. PlayLogix evaluates coding submissions through its internal Judge0 service. Partner keys do not grant direct access to Judge0, and Judge0 credentials or service URLs must not be shared with partners.
+
+## Partner API keys, request limits, and expiry
+
+An administrator provisions and manages partner credentials in the authenticated PlayLogix admin UI at `/admin` → **Partner API Tokens**. The backend checks the signed-in user's `admin` role for every management operation.
+
+Create one key per partner. Set a total authenticated request limit and an expiration date when creating it. The plaintext key is displayed once; copy it and deliver it to that partner through a secure channel. PlayLogix stores only a SHA-256 hash. The admin page lists the key prefix, creator, creation and expiry dates, usage, last use, and status. An admin can change a key's request limit or expiry, or revoke it immediately. A revoked key cannot be re-enabled; create a replacement key if needed.
+
+Usage counts each request authenticated with that partner key to `POST /assessments` or `GET /assessments/{provider_assessment_id}/results`, including requests later rejected for invalid request data or unknown assessment IDs. Candidate-facing routes and coding submissions are not charged to the partner key. The limit applies to the token's lifetime total, not a monthly allowance. Requests at or over the limit return `429`; invalid, revoked, and expired keys return `401`. Raising the limit above the current usage reactivates an otherwise valid exhausted token.
+
+The previously configured `PLAYLOGIX_API_KEY` is imported once at startup as **Legacy PlayLogix API key** to preserve the existing integration. It starts with a 100,000-request lifetime limit and expires one year after import. Its plaintext is not exposed in the admin page; existing holders can keep using it until expiry or revocation. New partners should receive their own managed key.
 
 All request and response bodies are JSON. Errors use FastAPI's JSON shape, for example `{"detail":"Assessment not found."}`.
 
@@ -73,7 +85,7 @@ Example:
 ```bash
 curl --fail-with-body \
   -X POST "$PLAYLOGIX_BASE_URL/assessments" \
-  -H "Authorization: Bearer $PLAYLOGIX_API_KEY" \
+  -H "Authorization: Bearer $PARTNER_API_KEY" \
   -H 'Content-Type: application/json' \
   -H 'Accept: application/json' \
   -d '{
@@ -158,7 +170,7 @@ Example:
 ```bash
 curl --fail-with-body \
   "$PLAYLOGIX_BASE_URL/assessments/$PROVIDER_ASSESSMENT_ID/results" \
-  -H "Authorization: Bearer $PLAYLOGIX_API_KEY" \
+  -H "Authorization: Bearer $PARTNER_API_KEY" \
   -H 'Accept: application/json'
 ```
 
@@ -182,10 +194,11 @@ PlayLogix retries connection failures, `429`, and `5xx` responses up to three at
 |---:|---|---|
 | `200` | Assessment created, status read, or candidate action accepted | Use returned body |
 | `401` | Missing or invalid API key / candidate token | Check the correct credential for that endpoint |
+| `429` | Partner API key has reached its request limit | Ask the PlayLogix administrator to review usage or raise the limit |
 | `404` | Unknown assessment ID | Check the stored provider ID |
 | `409` | Assessment already completed, aptitude already submitted, or candidate account conflict | Do not retry unchanged request |
 | `422` | Invalid input, invalid callback URL, or insufficient published problems | Correct request/configuration |
-| `503` | API key or webhook delivery is not configured | Contact the PlayLogix operator |
+| `503` | Webhook delivery is not configured | Contact the PlayLogix operator |
 | `5xx` | Transient service error | Retry reads; only retry create if you can tolerate a duplicate assessment |
 
-No separate staging environment, API rate quota, or latency SLA is currently provisioned. The existing candidate judge limits `/api/evaluate` to 30 requests per user per 60 seconds. Use reasonable HTTP timeouts and backoff for reads; create requests are not idempotent.
+No separate staging environment or latency SLA is currently provisioned. Partner API request limits are set per key by an administrator. The existing candidate judge limits `/api/evaluate` to 30 requests per user per 60 seconds. Use reasonable HTTP timeouts and backoff for reads; create requests are not idempotent.

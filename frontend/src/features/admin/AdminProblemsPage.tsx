@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { ArrowLeft, Plus, Code2, CheckCircle2, ChevronRight } from 'lucide-react';
+import { ArrowLeft, Plus, Code2, CheckCircle2, ChevronRight, KeyRound } from 'lucide-react';
 import './AdminProblemsPage.css';
 import { API_BASE, authHeaders } from '../../lib/api';
 import { GenerateProblemsPanel } from './GenerateProblemsPanel';
@@ -223,6 +223,12 @@ export const AdminProblemsPage: React.FC = () => {
         </div>
         
         <div className="p-4 border-b border-border-muted">
+          <button
+            onClick={() => navigate('/admin/tokens')}
+            className="w-full flex items-center justify-center gap-2 py-2.5 mb-3 rounded-lg bg-bg-panel border border-border-subtle text-text-base hover:border-accent-primary/50 hover:text-accent-primary transition-all"
+          >
+            <KeyRound className="w-4 h-4" /> Partner API Tokens
+          </button>
           <button 
             onClick={handleNewProblem}
             className={`w-full flex items-center justify-center gap-2 py-2.5 rounded-lg font-medium transition-all ${isCreating ? 'bg-accent-primary text-white shadow-md' : 'bg-bg-panel border border-border-subtle text-text-base hover:border-accent-primary/50 hover:text-accent-primary'}`}

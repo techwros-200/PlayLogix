@@ -1,4 +1,9 @@
+import hashlib
+from datetime import timedelta
+
 from sqlalchemy import inspect, text
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
 
 from database.connection import Base
 import database.models  # noqa: F401  (registers every table on Base)
@@ -33,3 +38,37 @@ def init_schema(engine) -> None:
     """Create missing tables and add columns introduced after the first release. Safe to call repeatedly."""
     Base.metadata.create_all(bind=engine)
     ensure_columns(engine)
+
+
+def import_legacy_playlogix_key(engine, legacy_key: str) -> None:
+    """Import the configured API key once so deployments keep working with managed auth."""
+    if not legacy_key:
+        return
+
+    from database.models import IntegrationToken, IntegrationTokenImport, utcnow
+
+    db = Session(bind=engine)
+    try:
+        marker_id = "playlogix-api-key-v1"
+        if db.query(IntegrationTokenImport).filter_by(id=marker_id).first():
+            return
+
+        now = utcnow()
+        db.add(IntegrationToken(
+            id="legacy-playlogix-key",
+            name="Legacy PlayLogix API key",
+            key_hash=hashlib.sha256(legacy_key.encode()).hexdigest(),
+            key_prefix="legacy",
+            created_by="system:legacy-import",
+            created_at=now,
+            expires_at=now + timedelta(days=365),
+            request_limit=100_000,
+            request_count=0,
+        ))
+        db.add(IntegrationTokenImport(id=marker_id, imported_at=now))
+        db.commit()
+    except IntegrityError:
+        # Multiple API workers may perform the one-time import at startup.
+        db.rollback()
+    finally:
+        db.close()

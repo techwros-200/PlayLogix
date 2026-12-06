@@ -7,10 +7,10 @@ from sqlalchemy.orm import Session, joinedload
 from database.connection import get_db, engine, Base
 from database.models import CodingAssessment, HackathonProblem, HackathonSubmission, Problem, TestCase, User, UserSolve
 from schemas.problem import ProblemCreate
-from database.migrate import init_schema
+from database.migrate import import_legacy_playlogix_key, init_schema
 from routers.ai import router as ai_router
 from routers.hackathons import router as hackathons_router, check_contest_submission, record_contest_submission
-from routers.integrations import router as integrations_router
+from routers.integrations import admin_router as integration_admin_router, router as integrations_router
 from core.serialize import serialize_problem
 from schemas.user import UserCreate, UserLogin, Token, UserResponse, ProfileUpdate
 from core.driver import generate_driver
@@ -24,6 +24,7 @@ import resend
 
 # Create all tables (useful for when we switch DBs)
 init_schema(engine)
+import_legacy_playlogix_key(engine, settings.PLAYLOGIX_API_KEY)
 
 resend.api_key = os.getenv("RESEND_API_KEY", "")
 
@@ -31,6 +32,7 @@ app = FastAPI(title="PlayLogix Hybrid Engine API")
 app.include_router(ai_router)
 app.include_router(hackathons_router)
 app.include_router(integrations_router)
+app.include_router(integration_admin_router)
 
 app.add_middleware(
     CORSMiddleware,

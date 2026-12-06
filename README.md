@@ -48,7 +48,7 @@ Each problem is verified in Judge0 first; the script retries on rate limits, sto
 
 ### Hiring assessment API
 
-PlayLogix exposes a JSON provider API under `/api/integrations/v1`. Set `PLAYLOGIX_API_KEY` to a high-entropy secret and `PLAYLOGIX_APP_URL` to the deployed frontend origin in `backend/.env`. Requests use `Authorization: Bearer <PLAYLOGIX_API_KEY>`.
+PlayLogix exposes a JSON provider API under `/api/integrations/v1`. Admins issue a separate key for each partner in `/admin` → **Partner API Tokens**, with a request limit and expiry. Requests use `Authorization: Bearer <PARTNER_API_KEY>`. The legacy `PLAYLOGIX_API_KEY` is imported once on startup and receives a 100,000-request lifetime limit and one-year expiry. Set `PLAYLOGIX_APP_URL` to the deployed frontend origin in `backend/.env`.
 
 See the [SwiftHyre integration guide](docs/SWIFTHYRE-INTEGRATION.md) for the production base URL, complete request and result schemas, candidate flow, webhook behavior, and error handling.
 
@@ -57,7 +57,7 @@ Create an assessment:
 ```http
 POST /api/integrations/v1/assessments
 Content-Type: application/json
-Authorization: Bearer <PLAYLOGIX_API_KEY>
+Authorization: Bearer <PARTNER_API_KEY>
 ```
 
 ```json
@@ -71,7 +71,7 @@ Authorization: Bearer <PLAYLOGIX_API_KEY>
 }
 ```
 
-The response contains `provider_assessment_id` and a candidate-facing `assessment_link`. The link is an unguessable bearer token and remains usable until the assessment is completed. Candidates create or use a PlayLogix account to submit coding problems; the first account to submit is bound to that assessment. DSA problems are selected from the published problem bank at the requested difficulty. The optional aptitude section is a five-question multiple-choice quiz. Set `PLAYLOGIX_WEBHOOK_SECRET` to enable callbacks; callback URLs must use HTTPS and resolve to public IP addresses.
+The response contains `provider_assessment_id` and a candidate-facing `assessment_link`. The link is an unguessable bearer token and remains usable until the assessment is completed. Candidates create or use a PlayLogix account to submit coding problems; the first account to submit is bound to that assessment. DSA problems are selected from the published problem bank at the requested difficulty. The optional aptitude section is a five-question multiple-choice quiz. Submissions are evaluated by PlayLogix's internal Judge0 service; partner keys do not grant direct Judge0 access. Set `PLAYLOGIX_WEBHOOK_SECRET` to enable callbacks; callback URLs must use HTTPS and resolve to public IP addresses.
 
 Candidates finish explicitly from the assessment page after submitting the aptitude section when included. Coding scores reflect each problem's best recorded test-case percentage; unattempted problems count as zero. Fetch results with `GET /api/integrations/v1/assessments/{provider_assessment_id}/results` and the same bearer key. It returns `status: "pending"` until the candidate finishes. Completed results include a normalized `score`, `dsa_score`, optional `aptitude_score`, and summary/details. On completion, PlayLogix sends that result as JSON with `X-Playlogix-Secret`; transient connection errors, HTTP 429, and HTTP 5xx responses are retried up to three times with short backoff. Redirects are not followed.
 

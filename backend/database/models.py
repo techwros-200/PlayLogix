@@ -79,6 +79,31 @@ class CodingAssessment(Base):
     created_at = Column(DateTime, default=utcnow, nullable=False)
     completed_at = Column(DateTime, nullable=True)
 
+
+class IntegrationToken(Base):
+    """A partner credential for the server-to-server hiring assessment API."""
+    __tablename__ = "integration_tokens"
+
+    id = Column(String, primary_key=True)
+    name = Column(String, nullable=False)
+    key_hash = Column(String, unique=True, nullable=False, index=True)
+    key_prefix = Column(String, nullable=False)
+    created_by = Column(String, nullable=False)
+    created_at = Column(DateTime, default=utcnow, nullable=False)
+    expires_at = Column(DateTime, nullable=False)
+    revoked_at = Column(DateTime, nullable=True)
+    request_limit = Column(Integer, nullable=False)
+    request_count = Column(Integer, nullable=False, default=0)
+    last_used_at = Column(DateTime, nullable=True)
+
+
+class IntegrationTokenImport(Base):
+    """One-time marker preventing a revoked environment key from being re-imported."""
+    __tablename__ = "integration_token_imports"
+
+    id = Column(String, primary_key=True)
+    imported_at = Column(DateTime, default=utcnow, nullable=False)
+
 class TestCase(Base):
     __tablename__ = "test_cases"
 

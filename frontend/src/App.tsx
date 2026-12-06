@@ -13,6 +13,7 @@ import { HackathonView } from './features/dashboard/HackathonView';
 import { HackathonDetail } from './features/dashboard/HackathonDetail';
 import { Workspace } from './features/workspace/Workspace';
 import { AdminProblemsPage } from './features/admin/AdminProblemsPage';
+import { AdminTokensPage } from './features/admin/AdminTokensPage';
 import { AuthPage } from './features/auth/AuthPage';
 import { RequireAuth } from './components/auth/RequireAuth';
 import { AssessmentPage } from './features/assessment/AssessmentPage';
@@ -42,6 +43,7 @@ export default function App() {
 
             <Route path="/problem/:id" element={<RequireAuth><Workspace /></RequireAuth>} />
             <Route path="/admin" element={<RequireAuth><AdminProblemsPage /></RequireAuth>} />
+            <Route path="/admin/tokens" element={<RequireAuth><AdminTokensPage /></RequireAuth>} />
           </Routes>
         </BrowserRouter>
         </ProblemsProvider>
