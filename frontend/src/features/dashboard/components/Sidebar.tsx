@@ -1,4 +1,4 @@
-import { Code2, PanelLeft, Trophy, BarChart3, Bookmark, Settings, FileCode, LayoutDashboard, ListChecks } from 'lucide-react';
+import { Code2, PanelLeft, Trophy, BarChart3, Bookmark, Settings, FileCode, LayoutDashboard, ListChecks, BookOpen } from 'lucide-react';
 import { useState } from 'react';
 import { NavLink, Link, useLocation } from 'react-router-dom';
 import { useProfile } from '../../../hooks/useProfile';
@@ -33,6 +33,7 @@ export function Sidebar({ isOpen, onClose, onOpenSettings }: SidebarProps) {
   const { profile } = useProfile();
   const bottomItems = [
     { icon: Bookmark, label: 'Saved', path: '/saved' },
+    { icon: BookOpen, label: 'API Docs', path: '/api-docs' },
     { icon: Settings, label: 'Setting', onClick: onOpenSettings },
     ...(profile?.role === 'admin' ? [{ icon: Code2, label: 'Admin Panel', path: '/admin' }] : []),
   ];

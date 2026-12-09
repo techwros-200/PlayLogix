@@ -18,6 +18,7 @@ import { AdminTokensPage } from './features/admin/AdminTokensPage';
 import { AuthPage } from './features/auth/AuthPage';
 import { RequireAuth } from './components/auth/RequireAuth';
 import { AssessmentPage } from './features/assessment/AssessmentPage';
+import { ApiDocsPage } from './features/docs/ApiDocsPage';
 
 import './App.css';
 
@@ -29,6 +30,7 @@ export default function App() {
         <Routes>
           <Route path="/assessment/:id" element={<RequireAuth><AssessmentPage /></RequireAuth>} />
           <Route path="/auth" element={<AuthPage />} />
+          <Route path="/api-docs" element={<ApiDocsPage />} />
           <Route path="/*" element={<ProblemsProvider><StandardRoutes /></ProblemsProvider>} />
         </Routes>
       </AuthProvider>
