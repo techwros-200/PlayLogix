@@ -446,7 +446,7 @@ export function AssessmentPage() {
                 </ul>
               </section>
             </div>
-            <p className="mt-4 text-xs leading-5 text-white/45">Browser checks detect common interruptions. They cannot monitor activity on another device or guarantee that a candidate has not used one.</p>
+            <p className="mt-4 text-xs leading-5 text-white/45">Browser checks detect page changes, but cannot monitor other devices.</p>
             <label className="mt-6 flex cursor-pointer items-start gap-3 rounded-xl border border-white/10 bg-white/[0.03] p-4 text-sm leading-6 text-white/80">
               <input type="checkbox" checked={guidelinesAccepted} onChange={(event) => setGuidelinesAccepted(event.target.checked)} className="mt-1 h-4 w-4 shrink-0 accent-violet-500" />
               <span>I have read and agree to follow these assessment guidelines.</span>
