@@ -24,11 +24,12 @@ export function ProblemsProvider({ children }: { children: ReactNode }) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [solvedIds, setSolvedIds] = useState<number[]>([]);
-  const { isAuthenticated } = useAuth();
+  const { isAuthenticated, loading: authLoading } = useAuth();
 
   const refetch = useCallback(async () => {
     try {
-      const res = await fetch(`${API_BASE}/api/problems`);
+      // The backend requires a signed-in user for the problem list.
+      const res = await fetch(`${API_BASE}/api/problems`, { headers: await authHeaders() });
       if (!res.ok) throw new Error('Failed to fetch problems');
       const data = (await res.json()) as Record<string, unknown>[];
       setProblems(
@@ -62,10 +63,13 @@ export function ProblemsProvider({ children }: { children: ReactNode }) {
     }
   }, []);
 
+  // Fetch once auth has settled, and again after sign-in/out (the list needs a token).
   useEffect(() => {
+    if (authLoading) return;
     // eslint-disable-next-line react-hooks/set-state-in-effect
-    void refetch();
-  }, [refetch]);
+    if (isAuthenticated) void refetch();
+    else setLoading(false);
+  }, [authLoading, isAuthenticated, refetch]);
 
   // Reload progress whenever someone signs in or out.
   useEffect(() => {
