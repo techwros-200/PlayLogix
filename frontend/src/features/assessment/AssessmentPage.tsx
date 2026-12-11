@@ -416,7 +416,7 @@ export function AssessmentPage() {
         </div>
       </header>
 
-      {session.integrity_violation_count > 0 && <div role="alert" className="flex items-center justify-center gap-2 border-b border-amber-500/30 bg-amber-500/10 px-4 py-2 text-sm text-amber-200"><AlertTriangle size={16} /> Warning {session.integrity_violation_count} of {session.max_integrity_violations}: stay on this page. The fifth violation cancels the attempt.</div>}
+      {session.integrity_violation_count > 0 && <div role="alert" className="flex items-center justify-center gap-1.5 border-b border-amber-500/30 bg-amber-500/10 px-3 py-1 text-[11px] leading-4 text-amber-200 sm:gap-2 sm:px-4 sm:py-2 sm:text-sm"><AlertTriangle className="h-3 w-3 shrink-0 sm:h-4 sm:w-4" /> Warning {session.integrity_violation_count} of {session.max_integrity_violations}: stay on this page.<span className="hidden sm:inline"> The fifth violation cancels the attempt.</span></div>}
       {error && <div role="alert" className="mx-5 mt-3 rounded-lg border border-rose-500/30 bg-rose-500/10 px-4 py-3 text-sm text-rose-200">{error}</div>}
 
       {session.status === 'pending' && (
